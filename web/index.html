@@ -129,7 +129,7 @@ select{cursor:pointer}
 .fwrap{display:flex;align-items:center;gap:18px}
 .arrow{width:48px;height:48px;border-radius:50%;border:1.5px solid var(--line2);background:none;cursor:pointer;font-size:18px;flex:none}
 .arrow:hover{border-color:var(--mu)}
-.fbox{position:relative;width:300px;height:533px;border-radius:28px;overflow:hidden;background:#000;cursor:grab;touch-action:none;flex:none;outline:2px solid transparent;outline-offset:2px}
+.fbox{position:relative;width:300px;height:533px;border-radius:28px;overflow:hidden;background:#000;cursor:grab;touch-action:none;flex:none;user-select:none;-webkit-user-select:none;-webkit-user-drag:none;outline:2px solid transparent;outline-offset:2px}
 .fbox.warn{outline-color:var(--or)}.fbox.drag{cursor:grabbing}
 .fbox img{width:100%;height:100%;object-fit:cover;pointer-events:none;user-select:none}
 .fbox .tag{position:absolute;left:12px;top:12px;padding:5px 10px;border-radius:999px;background:rgba(27,27,27,.85);font:700 12px var(--h)}
@@ -1084,7 +1084,7 @@ async function renderFrame(){
       <div class="row"><span class="mu sm" id="fflag"></span><button class="btn go" id="fok">✓ ce plan est bon</button><button class="btn" id="fsame"></button><button class="btn" id="fauto">cadrage auto</button></div>
     </div>
     <div class="fwrap" style="justify-content:center"><button class="arrow" id="fprevp" aria-label="plan précédent">←</button>
-      <div class="fbox" id="fbox"><img id="fimg" alt="plan en cours" draggable="false"><span class="tag" id="ftag"></span><span class="hint">↔ glisse pour recadrer</span></div>
+      <div class="fbox" id="fbox"><img id="fimg" alt="plan en cours" draggable="false" ondragstart="return false"><span class="tag" id="ftag"></span><span class="hint">↔ glisse pour recadrer</span></div>
       <button class="arrow" id="fnextp" aria-label="plan suivant">→</button></div>
     <div class="strip" id="fstrip"></div></div>`;
   $("#fprevp").onclick = () => pickPlan(S.fi - 1); $("#fnextp").onclick = () => pickPlan(S.fi + 1);
@@ -1129,12 +1129,16 @@ function drawFrame(){
 }
 function bindFrameDrag(){
   const box = $("#fbox");
+  // pas de glisser-deposer natif du navigateur (il montrait une copie de l'image et bloquait le recadrage)
+  box.ondragstart = e => e.preventDefault();
   box.onpointerdown = e => {
+    if (e.button !== 0) return;
+    e.preventDefault(); window.getSelection && window.getSelection().removeAllRanges();
     const pl = S.plans[S.fi], img = $("#fimg"), iw = img.naturalWidth || 16, ih = img.naturalHeight || 9;
     const k = Math.max(300 / iw, 533 / ih), x0 = e.clientX, f0 = frameAt(pl.a + 0.001).x;
     box.setPointerCapture(e.pointerId); box.classList.add("drag");
     box.onpointermove = m => { const nx = clamp(f0 - (m.clientX - x0) / (iw * k), 0, 1); setPlanXLocal(pl, nx); img.style.objectPosition = planPos(pl, img); };
-    box.onpointerup = () => { box.onpointermove = null; box.onpointerup = null; box.classList.remove("drag");
+    box.onpointerup = box.onpointercancel = () => { box.onpointermove = null; box.onpointerup = null; box.onpointercancel = null; box.classList.remove("drag");
       if (Math.abs(frameAt(pl.a + 0.001).x - f0) > 1e-4) { queueSave({reframe: S.p.reframe}); FR.done[S.fi] = 1; saveDone(); } drawFrame(); };
   };
 }
