@@ -482,6 +482,21 @@ def detect_scenes(src):
     return sorted({round(float(m), 3) for m in re.findall(r"pts_time:([0-9.]+)", r.stderr)})
 
 
+def drop_noise(ws):
+    """Retire les annotations de Whisper qui ne sont pas des paroles : *Rires*, [Musique], (applaudissements), ♪…
+    y compris sur plusieurs mots (« *Rires et applaudissements* »)."""
+    out, i, n = [], 0, len(ws)
+    opens, closes = re.compile(r"^[*\[(♪]"), re.compile(r"[*\])♪][^\w]*$")
+    while i < n:
+        t = ws[i]["w"].strip()
+        if opens.match(t):
+            if len(t) > 1 and closes.search(t[1:]): i += 1; continue  # annotation d'un seul mot
+            end = next((k for k in range(i + 1, min(n, i + 7)) if closes.search(ws[k]["w"].strip())), None)
+            if end is not None: i = end + 1; continue
+        out.append(ws[i]); i += 1
+    return out
+
+
 def parse_whisper(path):
     d = json.load(open(path, encoding="utf-8"))
     fixes = {norm(k): v for k, v in (CFG.get("word_fixes") or {}).items()}
@@ -502,7 +517,7 @@ def parse_whisper(path):
             punct = re.search(r"[^\w']*$", w["w"]).group(0)
             w["w"] = fixes[k] + punct
         if w["w"].strip(): out.append(w)
-    return out
+    return drop_noise(out)
 
 
 # ---------------------------------------------------------------- recalage des mots sur la voix
@@ -1601,7 +1616,7 @@ def create_clips(parent_id, moments):
             a, b = max(0.0, ia - CLIP_PAD), min(float(par["duration"]), ib + CLIP_PAD)
             fps_ = par.get("fps") or 25; a = round(round(a * fps_) / fps_, 4); b = round(round(b * fps_) / fps_, 4)
             ws = [{"w": w["w"], "s": round(max(0, w["s"] - a), 3), "e": round(w["e"] - a, 3)}
-                  for w in par["words"] if a <= (w["s"] + w["e"]) / 2 <= b]
+                  for w in drop_noise(par["words"]) if a <= (w["s"] + w["e"]) / 2 <= b]
             pad_cuts = ([[0.0, round(ia - a, 3)]] if ia - a > 0.02 else []) + ([[round(ib - a, 3), round(b - a, 3)]] if b - ib > 0.02 else [])
             # (jaune et zooms sur les mots retires du parcours)
             st = new_settings(); st["hook"] = m.get("hook", ""); st["hook_start"] = 0.0
@@ -2134,6 +2149,12 @@ class H_(BaseHTTPRequestHandler):
                             pass
                     p["auto_cuts"] = silence_cuts(p)
                 p["jobs"] = [j for j in JOBS.values() if j["project"] == p["id"] and j["status"] in ("en attente", "en cours")]
+                if p.get("words"):  # transcriptions plus anciennes : on retire *Rires*, [Musique]... une fois pour toutes
+                    clean = drop_noise(p["words"])
+                    if len(clean) != len(p["words"]):
+                        with LOCK:
+                            q = load_project(p["id"]); q["words"] = drop_noise(q.get("words") or []); save_project(q)
+                        p["words"] = clean
                 p["has_api"] = bool(api_key())
                 try: p["src_v"] = int(os.path.getmtime(os.path.join(pdir(p["id"]), p["source"])))
                 except (OSError, KeyError, TypeError): p["src_v"] = 0
