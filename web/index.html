@@ -1181,7 +1181,8 @@ function renderDress(){
           <span class="mu sm" style="margin-top:-6px">astuce : *mot* pour le mettre en couleur, / pour aller à la ligne</span>
           ${ideas.length ? `<div class="ideas">${ideas.map(h => `<button data-idea="${esc(h)}">${esc(h)}</button>`).join("")}</div>` : ""}
           <label class="sl">durée<input type="range" id="hdur" min="1" max="6" step="0.1" value="${st.hook_dur}"><b id="hdv">${(+st.hook_dur).toFixed(1)} s</b></label>` : ""}</div>
-      <div class="dc"><label class="tog"><span><b>flash</b><span>un éclair blanc à l'ouverture</span></span><input type="checkbox" id="tflash" ${st.flash ? "checked" : ""}></label></div>
+      <div class="dc"><label class="tog"><span><b>flash</b><span>un éclair blanc à l'ouverture</span></span><input type="checkbox" id="tflash" ${st.flash ? "checked" : ""}></label>
+        ${st.flash ? `<label class="tog"><span><b>avec le son du flash</b></span><input type="checkbox" id="tfsfx" ${st.flash_sfx ? "checked" : ""}></label>` : ""}</div>
       <div class="dc"><label class="tog"><span><b>musique</b><span>baissée toute seule sous les voix</span></span><input type="checkbox" id="tmus" ${musOn ? "checked" : ""} ${ml.length ? "" : "disabled"}></label>
         ${!ml.length ? `<span class="mu sm">aucune musique dans le dossier « musiques ».</span>` : musOn ? `<div class="row"><button class="play" id="mplay" aria-label="écouter la musique">${DRESS.playing ? "❚❚" : "▶"}</button>
           <select id="msel" aria-label="musique" style="flex:1;min-width:0">${ml.map(m => `<option value="${esc(m)}" ${m === st.music ? "selected" : ""}>${esc(m.replace(/^ES_/, "").replace(/\.[a-z0-9]+$/i, "").replace(/_/g, " "))}</option>`).join("")}</select></div>
@@ -1194,7 +1195,8 @@ function renderDress(){
   const hk = $("#hook"); if (hk) hk.oninput = () => { setSt("hook", hk.value); PREV.hookOn = false; };
   $$("[data-idea]").forEach(b => b.onclick = () => { setSt("hook", b.dataset.idea); PREV.hookOn = false; renderDress(); });
   const hd = $("#hdur"); if (hd) hd.oninput = () => { setSt("hook_dur", +hd.value); $("#hdv").textContent = (+hd.value).toFixed(1) + " s"; };
-  $("#tflash").onchange = e => setSt("flash", e.target.checked);
+  $("#tflash").onchange = e => { setSt("flash", e.target.checked); if (e.target.checked && !st.flash_sfx) setSt("flash_sfx", true); renderDress(); };
+  const fs = $("#tfsfx"); if (fs) fs.onchange = e => setSt("flash_sfx", e.target.checked);
   $("#tmus").onchange = e => { if (e.target.checked) setSt("music", DRESS.musicMem || ml[0] || ""); else { DRESS.musicMem = st.music; setSt("music", ""); stopMusicPreview(); } syncMusic(); renderDress(); };
   const ms = $("#msel"); if (ms) ms.onchange = () => { setSt("music", ms.value); if (DRESS.playing) { stopMusicPreview(); toggleMusicPreview(); } syncMusic(); };
   const mv = $("#mvol"); if (mv) mv.oninput = () => { setSt("music_db", +mv.value); if (DRESS.audio) DRESS.audio.volume = dbToVol(+mv.value + 8); };
