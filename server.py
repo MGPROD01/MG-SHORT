@@ -846,6 +846,10 @@ def find_ghosts(small):
     ghosts = set()
     for j in range(1, n - 1):
         if j in ghosts: continue
+        # image hors de la trajectoire (image en trop laissee au montage, meme en plein mouvement de camera) :
+        # sauter l'image rapproche plus avant et apres que de passer par elle
+        if min(d1[j], d1[j + 1]) >= 5 and dist(j - 1, j + 1) < 0.72 * min(d1[j], d1[j + 1]):
+            ghosts.add(j); continue
         around = sorted(d1[k] for k in range(max(1, j - 12), min(n, j + 14)) if k < j - 1 or k > j + 3)
         base = around[len(around) // 2] if around else 0.0
         for k in (1, 2):  # fantome d'une ou deux images
@@ -998,6 +1002,8 @@ def find_orphans(path, fps):
     out = []
     for j in range(2, n - 2):
         a, b = d1[j], d1[j + 1]  # saut en entrant dans l'image j, et en sortant
+        if min(a, b) >= 5 and dist(j - 1, j + 1) < 0.72 * min(a, b):  # image hors trajectoire, meme en mouvement
+            out.append((j, j - 1)); continue
         around = sorted(d1[k] for k in range(max(1, j - 10), min(n, j + 12)) if k < j - 1 or k > j + 2)
         base = around[len(around) // 2] if around else 0.0
         T = max(5.0, 4 * base + 3)
