@@ -100,6 +100,8 @@ select{cursor:pointer}
 .phone.plain video{object-fit:contain}
 .phone .pbar{position:absolute;left:0;right:0;bottom:0;padding:14px 16px;background:linear-gradient(transparent,rgba(0,0,0,.7));display:flex;align-items:center;gap:10px;font:600 13px var(--h);z-index:5}
 .phone .pbar button{background:none;border:0;padding:0;cursor:pointer;display:grid}
+.phone .pbar input[type=range]{flex:1;min-width:0;height:4px;cursor:pointer;accent-color:var(--mint)}
+.phone .pbar span{white-space:nowrap}
 .ov{position:absolute;inset:0;pointer-events:none;z-index:3}
 .ov .cap{position:absolute;left:4%;right:4%;text-align:center;font-family:"Caption";color:#fff;line-height:1.08;transform:translateY(-100%);paint-order:stroke fill}
 .ov .hook{position:absolute;left:4%;right:4%;text-align:center;text-transform:uppercase;line-height:1.08;transform-origin:50% 0}
@@ -397,7 +399,7 @@ function phoneHTML(extra = ""){
     <div class="ov"><div class="sz hidden" id="sz1"></div><div class="sz hidden" id="sz2"></div><div class="sz hidden" id="sz3"></div><div class="sz hidden" id="sz4"></div>
       <div class="cap" id="cap"></div><div class="hook hidden" id="hook"></div><div class="flash" id="flash"></div></div>
     <div class="pxb hidden" id="pxb">aperçu approximatif · version exacte en préparation…</div>
-    <div class="pbar"><button id="pp" aria-label="lecture">${ICON.play}</button><span id="ptime">0:00 / 0:00</span></div>
+    <div class="pbar"><button id="pp" aria-label="lecture">${ICON.play}</button><input type="range" id="pseek" min="0" max="1000" step="1" value="0" aria-label="position dans le short"><span id="ptime">0:00 / 0:00</span></div>
   </div>${extra}</div>`;
 }
 const ICON = {play: '<svg width="22" height="22" viewBox="0 0 24 24" fill="#fff"><path d="M7 4l13 8-13 8z"/></svg>',
@@ -420,6 +422,15 @@ function mountPreview(opts){
   V.onerror = () => { if (!$("#phone .miss")) ph.insertAdjacentHTML("beforeend", `<div class="miss">la vidéo de ce short est introuvable ou illisible.<br>essaie « refaire la découpe » à l'étape export.</div>`); };
   ph.onclick = e => { if (e.target.closest(".pbar") && !e.target.closest("#pp")) return; togglePlay(); };
   $("#pp").onclick = e => { e.stopPropagation(); togglePlay(); };
+  const sk = $("#pseek");  // barre pour se deplacer dans le short (en temps du short, passages retires sautes)
+  sk.onclick = e => e.stopPropagation();
+  sk.onpointerdown = () => { PREV.seeking = true; PREV.wasPlaying = !V.paused; V.pause(); };
+  sk.oninput = () => {
+    const f = +sk.value / 1000;
+    if (PREV.opts.plain) V.currentTime = f * (V.duration || 0);
+    else V.currentTime = fromOut(f * outDur()) + 0.5 / (S.p.fps || 25);
+  };
+  sk.onchange = sk.onpointerup = () => { if (PREV.seeking && PREV.wasPlaying) V.play().catch(() => {}); PREV.seeking = false; };
   $("#cap").classList.toggle("hidden", !opts.subs);
   drawSafe(); tickPreview(true);
 }
@@ -509,13 +520,15 @@ if (V.requestVideoFrameCallback) {
       if (c && c[1] > V.currentTime + 0.5 / fps) jumpPast(c);
     }
     tickPreview();
-  }
+  } else if (S.p && PREV.opts.plain && document.body.contains(V)) tickPreview();
   requestAnimationFrame(loop);
 })();
 function tickPreview(force){
   if (!S.p || !$("#phone")) return;
   const t = V.currentTime || 0, ot = toOut(t), pt = $("#ptime");
   if (pt) pt.textContent = PREV.opts.plain ? `${mmss(t)} / ${mmss(V.duration || 0)}` : `${mmss(ot)} / ${mmss(outDur())}`;
+  const sk = $("#pseek");
+  if (sk && !PREV.seeking) { const tot = PREV.opts.plain ? (V.duration || 0) : outDur(); sk.value = tot ? Math.round((PREV.opts.plain ? t : ot) / tot * 1000) : 0; }
   if (PREV.opts.plain) return;
   if (!V.requestVideoFrameCallback && V.videoWidth && !PREV.exact) V.style.objectPosition = objPos(t, 300, 533, V.videoWidth, V.videoHeight);
   if (PREV.opts.subs) drawCaption(t, force);
