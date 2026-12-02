@@ -10,3 +10,4 @@ __pycache__/
 # fichiers tiers gardes en local (droits de diffusion)
 sons/
 safezones/
+exports/

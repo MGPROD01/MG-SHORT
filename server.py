@@ -7,7 +7,7 @@ versions V1/V2/V3... Aucune dependance Python : uniquement la bibliotheque stand
 
 Lancer : python server.py   puis ouvrir http://localhost:8765
 """
-import array, hashlib, hmac, math, json, secrets, os, re, shutil, subprocess, sys, threading, time, queue, unicodedata, uuid, mimetypes, urllib.parse, urllib.request, urllib.error
+import array, math, json, os, re, shutil, subprocess, sys, threading, time, queue, unicodedata, uuid, mimetypes, urllib.parse, urllib.request, urllib.error
 from http.server import ThreadingHTTPServer, BaseHTTPRequestHandler
 
 APP = os.path.dirname(os.path.abspath(__file__))
@@ -33,7 +33,7 @@ DEFAULT_CFG = {
     "episode_min_sec": 150,           # au-dela, une video deposee est traitee comme une video longue
     "clip_min": 60, "clip_max": 150, "clip_count": 8,   # formats de 1 min a 2 min 30
     "episode_context": "",            # ex. "Emission culinaire de Pierre Croce, ton humoristique"
-    "auto_render": True,              # genere la V1 de chaque short tout seul
+    "auto_render": False,             # True : genere la V1 de chaque short des sa decoupe
     "encoder": "auto",                # auto = carte graphique si elle sait encoder (Nvidia, Intel, AMD), sinon processeur ; "cpu" pour forcer
 }
 
@@ -66,95 +66,6 @@ def save_cfg(**kv):
     json.dump(raw, open(path, "w", encoding="utf-8"), ensure_ascii=False, indent=2)
 
 
-# ---------------------------------------------------------------- lien d'equipe (Cloudflare Tunnel)
-# L'outil tourne sur ce PC ; un tunnel Cloudflare lui donne une adresse https accessible de partout.
-# Tout acces par le lien demande le mot de passe d'equipe ; sur ce PC (localhost), pas de mot de passe.
-TUNNEL = {"proc": None, "url": None, "error": None, "starting": False}
-
-
-def auth_token():
-    if not CFG.get("auth_secret"): save_cfg(auth_secret=secrets.token_hex(24))
-    return hmac.new(CFG["auth_secret"].encode(), (CFG.get("team_password") or "").encode(), hashlib.sha256).hexdigest()
-
-
-def cloudflared_path():
-    exe = os.path.join(APP, "bin", "cloudflared.exe" if WIN else "cloudflared")
-    if CFG.get("cloudflared") and os.path.exists(CFG["cloudflared"]): return CFG["cloudflared"]
-    if os.path.exists(exe): return exe
-    os.makedirs(os.path.dirname(exe), exist_ok=True)
-    name = "cloudflared-windows-amd64.exe" if WIN else "cloudflared-linux-amd64"
-    urllib.request.urlretrieve(f"https://github.com/cloudflare/cloudflared/releases/latest/download/{name}", exe + ".tmp")
-    os.replace(exe + ".tmp", exe)
-    if not WIN: os.chmod(exe, 0o755)
-    return exe
-
-
-TUNNEL_PID = os.path.join(APP, "bin", "cloudflared.pid")
-
-
-def kill_old_tunnel():
-    """Fenetre fermee brutalement : l'ancien cloudflared peut tourner encore. On l'arrete avant d'en relancer un."""
-    try:
-        pid = int(open(TUNNEL_PID).read().strip())
-    except (OSError, ValueError):
-        return
-    try:
-        if WIN: subprocess.run(["taskkill", "/PID", str(pid), "/F"], capture_output=True, creationflags=NOWIN)
-        else: os.kill(pid, 15)
-    except OSError:
-        pass
-    try: os.remove(TUNNEL_PID)
-    except OSError: pass
-
-
-def start_tunnel():
-    if TUNNEL["proc"] and TUNNEL["proc"].poll() is None: return
-    kill_old_tunnel()
-    TUNNEL.update(url=None, error=None, starting=True)
-    def run_():
-        try:
-            exe = cloudflared_path()
-            port = int(CFG.get("port", 8765))
-            if CFG.get("tunnel_token"):  # tunnel nomme (adresse fixe, ex. shorts.mgprod.fr)
-                cmd = [exe, "tunnel", "--no-autoupdate", "run", "--token", CFG["tunnel_token"]]
-                TUNNEL["url"] = CFG.get("tunnel_url")
-            else:  # tunnel rapide : adresse https://...trycloudflare.com, differente a chaque demarrage
-                cmd = [exe, "tunnel", "--no-autoupdate", "--url", f"http://127.0.0.1:{port}"]
-            pr = subprocess.Popen(cmd, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE, text=True,
-                                  encoding="utf-8", errors="replace", creationflags=NOWIN)
-            TUNNEL["proc"] = pr; tail = []
-            try: open(TUNNEL_PID, "w").write(str(pr.pid))
-            except OSError: pass
-            for line in pr.stderr:
-                tail = (tail + [line.strip()])[-8:]
-                m = re.search(r"https://[a-z0-9-]+\.trycloudflare\.com", line)
-                if m and not CFG.get("tunnel_token"): TUNNEL["url"] = m.group(0); TUNNEL["starting"] = False
-                if "Registered tunnel connection" in line: TUNNEL["starting"] = False
-            TUNNEL.update(url=None, starting=False, error="Le lien s'est arrêté : " + (tail[-1] if tail else "?"))
-        except Exception as e:  # noqa
-            TUNNEL.update(url=None, starting=False, error=f"Impossible de créer le lien : {e}")
-    threading.Thread(target=run_, daemon=True).start()
-
-
-def stop_tunnel():
-    pr = TUNNEL.get("proc")
-    if pr and pr.poll() is None:
-        pr.terminate()
-        try: pr.wait(timeout=5)
-        except Exception: pass
-    kill_old_tunnel()
-    TUNNEL.update(proc=None, url=None, starting=False, error=None)
-
-
-LOGIN_HTML = """<!doctype html><html lang="fr"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
-<title>MG Shorts Studio</title><style>body{margin:0;min-height:100vh;display:grid;place-items:center;background:#09090B;color:#F4F4F5;font:15px/1.4 system-ui,sans-serif}
-form{width:300px;display:grid;gap:12px;padding:28px;border:1px solid #27272A;border-radius:16px;background:#111114}
-h1{margin:0 0 4px;font-size:18px}.m{color:#A1A1AA;font-size:13px;margin:0}input,button{font:inherit;padding:11px 12px;border-radius:10px;border:1px solid #3F3F46;background:#18181B;color:#fff}
-button{background:#FF6B1A;border-color:#FF6B1A;color:#0B0B0D;font-weight:700;cursor:pointer}.e{color:#F87171;font-size:13px;margin:0}</style></head>
-<body><form method="post" action="/login"><h1>MG Shorts Studio</h1><p class="m">Mot de passe de l'équipe</p>
-<input type="password" name="password" autofocus autocomplete="current-password" aria-label="Mot de passe">%ERR%<button>Entrer</button></form></body></html>"""
-
-
 try:
     VERSION = open(os.path.join(APP, "VERSION"), encoding="utf-8").read().strip()
 except OSError:
@@ -168,17 +79,17 @@ for _u in os.listdir(UPLOADS):  # envois abandonnes depuis plus d'un jour
 W, H = 1080, 1920
 
 DEFAULT_SETTINGS = {
-    "hook": "", "hook_dur": 2.6, "hook_sfx": True,
+    "hook": "", "hook_dur": 2.6, "hook_sfx": False,
     "hook_start": 0.0, "hook_font": "Montserrat Black", "hook_size": 124, "hook_y": 0.156, "hook_rot": 0,
     "hook_color": "#FFFFFF", "hook_hl": "#FFE100", "hook_outline": 10, "hook_outline_color": "#000000",
     "hook_shadow": 5, "hook_shadow_color": "#000000", "hook_box": False, "hook_box_color": "#FFE100",
     "hook_in": "pop", "hook_in_ms": 250, "hook_out": "fondu", "hook_out_ms": 150,
-    "flash": False, "flash_dur": 0.5, "flash_color": "#FFFFFF", "flash_sfx": True, "flash_db": -6,
+    "flash": True, "flash_dur": 0.5, "flash_color": "#FFFFFF", "flash_sfx": False, "flash_db": -6,
     "music": "", "music_db": -26, "music_offset": 0,
-    "sub_size": 108, "sub_y": 0.67, "sub_words": 3, "sub_chars": 14, "sub_case": "upper",
+    "sub_size": 84, "sub_y": 0.67, "sub_words": 3, "sub_chars": 14, "sub_case": "upper",
     "punch_amount": 1.3, "punch_len": 1.2, "face_y": 0.30, "deghost": True,
     "cut_silences": True, "silence_gap": 0.5, "cut_fillers": True, "snap_cuts": True, "clean_joins": True,
-    "sub_style": "karaoke", "sub_hl": "#FFE100", "sub_nopunct": True, "sub_pop": False,
+    "sub_style": "simple", "sub_hl": "#FFE100", "sub_color": "#FFFFFF", "sub_nopunct": True, "sub_pop": False,
 }
 
 
@@ -367,7 +278,7 @@ def worker():
         j["status"] = "en cours"
         try:
             {"transcribe": do_transcribe, "render": do_render, "light": do_light,
-             "moments": do_moments, "clip": do_clip, "publish": do_publish}[j["kind"]](j)
+             "moments": do_moments, "clip": do_clip, "publish": do_publish, "export": do_export}[j["kind"]](j)
             j["status"], j["progress"], j["message"], j["ended"] = "terminé", 100, "Terminé", time.time()
             try:
                 p = load_project(j["project"])
@@ -810,8 +721,28 @@ def hook_anim(st):
     return "{" + tags + "}"
 
 
-def hook_to_ass(text, hl=None, base=None):
-    t = text.strip().upper().replace("{", "").replace("}", "")
+def hook_lines(text, size=124):
+    """Coupe l'accroche en lignes equilibrees si elle est trop longue pour la largeur de l'image.
+    Les retours a la ligne choisis a la main (« / ») sont gardes."""
+    maxc = max(6, round(17 * 124 / max(40, float(size or 124))))
+    out = []
+    for ln in re.split(r"\s*/\s*|\n", (text or "").strip()):
+        ws = ln.split()
+        if len(ln) <= maxc or len(ws) < 2: out.append(ln); continue
+        n = -(-len(ln) // maxc)
+        for lim in range(max(len(w) for w in ws), len(ln) + 1):  # plus petite largeur qui tient en n lignes
+            lines, cur = [], ""
+            for w in ws:
+                if cur and len(cur) + 1 + len(w) > lim: lines.append(cur); cur = w
+                else: cur = (cur + " " + w).strip()
+            lines.append(cur)
+            if len(lines) <= n: break
+        out += lines
+    return "/".join(x for x in out if x)
+
+
+def hook_to_ass(text, hl=None, base=None, size=124):
+    t = hook_lines(text, size).strip().upper().replace("{", "").replace("}", "")
     y, w = ass_col(hl or "#FFE100") + "&", ass_col(base or "#FFFFFF") + "&"
     t = re.sub(r"\*([^*]+)\*", lambda m: "{\\c" + y + "}" + m.group(1) + "{\\c" + w + "}", t)
     return t.replace("\r", "").replace("\n", "\\N").replace("/", "\\N")
@@ -827,7 +758,7 @@ WrapStyle: 2
 
 [V4+ Styles]
 Format: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, OutlineColour, BackColour, Bold, Italic, Underline, StrikeOut, ScaleX, ScaleY, Spacing, Angle, BorderStyle, Outline, Shadow, Alignment, MarginL, MarginR, MarginV, Encoding
-Style: Sub,Montserrat Black,{size},&H00FFFFFF,&H00FFFFFF,&H00000000,&H80000000,0,0,0,0,100,100,0,0,1,{max(2, round(size / 13.5))},{max(1, round(size / 27))},2,50,50,{mv},1
+Style: Sub,Montserrat Black,{size},{ass_col(st.get("sub_color") or "#FFFFFF")},&H00FFFFFF,&H00000000,&H80000000,0,0,0,0,100,100,0,0,1,{max(2, round(size / 13.5))},{max(1, round(size / 27))},2,50,50,{mv},1
 Style: Hook,{st.get("hook_font","Montserrat Black")},{int(st.get("hook_size",124))},{ass_col(st.get("hook_color"))},&H00FFFFFF,{ass_col(st.get("hook_box_color") if st.get("hook_box") else st.get("hook_outline_color"))},{ass_col(st.get("hook_shadow_color"), "20")},0,0,0,0,100,100,0,0,{3 if st.get("hook_box") else 1},{max(0, float(st.get("hook_outline",10))) if not st.get("hook_box") else max(8, float(st.get("hook_outline",10)) + 10)},{max(0, float(st.get("hook_shadow",5)))},8,50,50,300,1
 
 [Events]
@@ -875,7 +806,7 @@ Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
     if st.get("hook", "").strip():
         t0 = float(st.get("hook_start", 0) or 0)
         ev.append(f"Dialogue: 2,{ts(t0)},{ts(t0 + float(st['hook_dur']))},Hook,,0,0,0,,"
-                  + hook_anim(st) + hook_to_ass(st["hook"], st.get("hook_hl"), st.get("hook_color")))
+                  + hook_anim(st) + hook_to_ass(st["hook"], st.get("hook_hl"), st.get("hook_color"), st.get("hook_size", 124)))
     open(path, "w", encoding="utf-8").write(head + "\n".join(ev) + "\n")
 
 
@@ -1092,13 +1023,136 @@ def fix_orphans(path, fps, j=None):
     return n
 
 
+def strip_image(p, n=40):
+    """Bande d'images de la video du projet (vignettes de la timeline), en cache."""
+    d = pdir(p["id"]); src = os.path.join(d, p["source"]); n = max(4, min(120, int(n)))
+    out = os.path.join(d, f"bande_{n}.jpg")
+    with STRIP_LOCK.setdefault(out, threading.Lock()):  # plusieurs demandes en meme temps : une seule fabrication
+        if os.path.exists(out) and os.path.getmtime(out) >= os.path.getmtime(src): return out
+        dur = max(0.1, float(p.get("duration") or 1)); tmp = out + ".tmp.jpg"
+        r = run([CFG["ffmpeg"], "-y", "-v", "error", "-skip_frame", "nokey", "-i", src, "-vf",
+                 f"fps={n / dur:.6f},scale=160:-2,tile={n}x1", "-frames:v", "1", "-q:v", "5", tmp])
+        if r.returncode or not os.path.exists(tmp):  # images cles trop rares : on decode tout
+            run([CFG["ffmpeg"], "-y", "-v", "error", "-i", src, "-vf", f"fps={n / dur:.6f},scale=160:-2,tile={n}x1",
+                 "-frames:v", "1", "-q:v", "5", tmp])
+        if os.path.exists(tmp): os.replace(tmp, out)
+    return out
+
+
+STRIP_LOCK = {}
+
+
+def plans_of(p):
+    """Les plans du short : morceaux gardes, coupes aux changements de cadrage et aux coupures (outil Couper)."""
+    keep = kept_ranges(all_cuts(p), p["duration"])
+    marks = [f[0] for f in p.get("frames") or []] if p.get("wide") else list(p.get("scenes") or [])  # changements de plan
+    pts = sorted(set([round(x, 3) for x in marks if x > 0.02] + [round(x, 3) for x in p.get("splits") or []]))
+    out = []
+    for a, b, _ in keep:
+        q = [a] + [t for t in pts if a + 0.02 < t < b - 0.02] + [b]
+        out += [(round(x, 3), round(y, 3)) for x, y in zip(q, q[1:]) if y - x > 0.04]
+    return out
+
+
+def plans_info(p):
+    with STRIP_LOCK.setdefault("plans:" + p["id"], threading.Lock()):
+        return _plans_info(p)
+
+
+def _plans_info(p):
+    """Plans avec vignette, groupe d'angle (plans qui se ressemblent) et alerte si le cadrage auto est incertain."""
+    d = pdir(p["id"]); src = os.path.join(d, p["source"]); pdirp = os.path.join(d, "plans"); os.makedirs(pdirp, exist_ok=True)
+    plans = plans_of(p); key = f"{int(os.path.getmtime(src))}:{plans}"
+    cache = os.path.join(pdirp, "plans.json")
+    try:
+        c = json.load(open(cache))
+        if c.get("key") == key: return c["plans"]
+    except Exception:
+        pass
+    def grab(k):  # une image du milieu du plan (vignette) et sa version minuscule (comparaison des angles), en un seul ffmpeg
+        a, b = plans[k]; t = a + (b - a) / 2
+        r = subprocess.run([CFG["ffmpeg"], "-y", "-v", "error", "-ss", f"{t:.3f}", "-i", src, "-filter_complex",
+                            "[0:v]split[a][b];[a]scale=640:-2[o1];[b]scale=24:14,format=gray[o2]",
+                            "-map", "[o1]", "-frames:v", "1", "-q:v", "4", os.path.join(pdirp, f"{k}.jpg"),
+                            "-map", "[o2]", "-frames:v", "1", "-f", "rawvideo", "-"], capture_output=True, creationflags=NOWIN)
+        return list(r.stdout[:24 * 14])
+    from concurrent.futures import ThreadPoolExecutor
+    with ThreadPoolExecutor(max(1, min(4, (os.cpu_count() or 2)))) as ex:
+        sig = list(ex.map(grab, range(len(plans))))
+    dist = lambda u, v: sum(abs(x - y) for x, y in zip(u, v)) / len(u) if u and len(u) == len(v) else 999
+    groups = list(range(len(sig)))  # meme angle : petites images qui se ressemblent (liaison simple, seuil regle sur des vrais plans)
+    for i in range(len(sig)):
+        for k in range(i):
+            if groups[i] != groups[k] and dist(sig[i], sig[k]) < 27:
+                old, new = groups[i], groups[k]; groups = [new if g == old else g for g in groups]
+    ren = {g: n for n, g in enumerate(dict.fromkeys(groups))}; groups = [ren[g] for g in groups]
+    out = []
+    for k, (a, b) in enumerate(plans):
+        fx, fy = frame_at(p, a + 0.001)
+        auto = [f for f in p.get("frames") or [] if f[0] <= a + 0.001]
+        noface = bool(p.get("wide")) and bool(auto) and auto[-1][2] is None
+        out.append({"k": k, "a": a, "b": b, "img": f"plans/{k}.jpg", "group": groups[k],
+                    "warn": noface or fx < 0.15 or fx > 0.85})
+    json.dump({"key": key, "plans": out}, open(cache, "w"))
+    return out
+
+
+EXPORTS = os.path.join(APP, "exports")
+
+
+def nice(t):
+    t = unicodedata.normalize("NFKD", t or "").encode("ascii", "ignore").decode().lower()
+    return re.sub(r"[^a-z0-9]+", "-", t).strip("-")[:50] or "short"
+
+
+def do_export(j):
+    """Copie la derniere version de chaque short de l'episode dans exports/<episode>/, avec des noms propres."""
+    par = load_project(j["project"]); out = os.path.join(EXPORTS, nice(par["name"])); os.makedirs(out, exist_ok=True)
+    n = 0
+    for m in par.get("moments", []):
+        try:
+            c = load_project(m["id"])
+        except Exception:
+            continue
+        if not c.get("versions"): continue
+        v = c["versions"][-1]
+        shutil.copy2(os.path.join(pdir(c["id"]), v["file"]), os.path.join(out, f"{nice(par['name'])}_{m['k']:02d}_{nice(m.get('title', ''))}.mp4"))
+        n += 1
+    j["folder"] = out; j["count"] = n; j["message"] = f"{n} short{'s' if n > 1 else ''} exporté{'s' if n > 1 else ''}"
+    if WIN:
+        try: subprocess.Popen(["explorer", out])
+        except OSError: pass
+
+
+def make_report(pid):
+    """« Signaler un probleme » : tout ce qu'il faut pour comprendre un souci, dans un seul petit fichier."""
+    import zipfile
+    os.makedirs(EXPORTS, exist_ok=True)
+    path = os.path.join(EXPORTS, f"rapport_{nice(pid or 'general')}_{time.strftime('%Y%m%d-%H%M%S')}.zip")
+    with zipfile.ZipFile(path, "w", zipfile.ZIP_DEFLATED) as z:
+        z.writestr("version.txt", f"MG Shorts Studio {VERSION}\nencodeur : {_ENC.get('name')}\nffmpeg : {CFG.get('ffmpeg')}\n")
+        z.writestr("travaux.json", json.dumps([j for j in JOBS.values() if j["project"] == pid or not pid], ensure_ascii=False, indent=1, default=str))
+        if pid:
+            d = pdir(pid)
+            for f in ("project.json", "_rendu/filter.txt", "_rendu/subs.ass", "coupes.json", "ghosts.json"):
+                fp = os.path.join(d, f)
+                if os.path.exists(fp): z.write(fp, f.replace("/", "_"))
+            p = load_project(pid)
+            if p.get("parent"):
+                pp = os.path.join(pdir(p["parent"]), "project.json")
+                if os.path.exists(pp): z.write(pp, "episode_project.json")
+    if WIN:
+        try: subprocess.Popen(["explorer", "/select,", path])
+        except OSError: pass
+    return path
+
+
 def crop_vf(p, st, sg, f0, f1, fps):
     """crop + scale d'un plan du rendu (images f0..f1 du short) : fenetre 9:16 (zoom compris) qui suit
-    le cadrage clip par clip, change a l'image pres. Formule a plat (somme d'ecarts) : pas de limite."""
-    iw, ih = int(p.get("width") or W), int(p.get("height") or H); z = float(sg["zoom"])
-    if iw / ih >= 9 / 16: ch0, cw0 = ih, ih * 9 / 16
-    else: cw0, ch0 = iw, iw * 16 / 9
-    cw, ch = max(2, int(cw0 / z) // 2 * 2), max(2, int(ch0 / z) // 2 * 2)
+    le cadrage clip par clip, change a l'image pres. Les tailles sont calculees par ffmpeg sur l'image REELLE
+    (iw, ih) : le cadre ne peut jamais deborder, meme si le fichier annonce une autre taille.
+    Formules a plat (somme d'ecarts) : pas de limite au nombre de changements."""
+    z = max(1.0, float(sg["zoom"]))
     times = {f0}
     for f in p.get("frames") or []: times.add(round(f[0] * fps))
     for r in p.get("reframe") or []: times |= {round(r["a"] * fps), round(r["b"] * fps)}
@@ -1109,12 +1163,14 @@ def crop_vf(p, st, sg, f0, f1, fps):
         cx, cy = frame_at(p, f / fps)
         cyz = sg["cy"] if cy is None else (cy - 0.06 if z > 1 else cy)
         if cy is None and z == 1: cyz = face
-        x = int(min(max(cx * iw - cw / 2, 0), iw - cw)); y = int(min(max(cyz * ih - ch / 2, 0), ih - ch))
-        if not xs or xs[-1][1] != x: xs.append((f - f0, x))
-        if not ys or ys[-1][1] != y: ys.append((f - f0, y))
-    ex = str(xs[0][1]) + "".join(f"{b_ - a_:+d}*gte(n,{k})" for (_, a_), (k, b_) in zip(xs, xs[1:]))
-    ey = str(ys[0][1]) + "".join(f"{b_ - a_:+d}*gte(n,{k})" for (_, a_), (k, b_) in zip(ys, ys[1:]))
-    return f"crop={cw}:{ch}:'{ex}':'{ey}',scale={W}:{H}:flags=lanczos"
+        cx, cyz = round(min(1, max(0, cx)), 4), round(min(1, max(0, cyz)), 4)
+        if not xs or xs[-1][1] != cx: xs.append((f - f0, cx))
+        if not ys or ys[-1][1] != cyz: ys.append((f - f0, cyz))
+    ex = f"{xs[0][1]}" + "".join(f"{b_ - a_:+.4f}*gte(n,{k})" for (_, a_), (k, b_) in zip(xs, xs[1:]))
+    ey = f"{ys[0][1]}" + "".join(f"{b_ - a_:+.4f}*gte(n,{k})" for (_, a_), (k, b_) in zip(ys, ys[1:]))
+    w = f"trunc(min(iw,ih*9/16)/{z:.4f}/2)*2"; h = f"trunc(min(ih,iw*16/9)/{z:.4f}/2)*2"
+    return (f"crop=w='{w}':h='{h}':x='clip(({ex})*iw-ow/2,0,iw-ow)':y='clip(({ey})*ih-oh/2,0,ih-oh)',"
+            f"scale={W}:{H}:flags=lanczos")
 
 
 def plan_segments(p, st):
@@ -1486,8 +1542,7 @@ def create_clips(parent_id, moments):
             a, b = m["start"], m["end"]
             ws = [{"w": w["w"], "s": round(max(0, w["s"] - a), 3), "e": round(w["e"] - a, 3)}
                   for w in par["words"] if a <= (w["s"] + w["e"]) / 2 <= b]
-            mark_words(ws, m.get("highlight", []), "hl", 6)
-            mark_words(ws, m.get("zoom", []), "zoom", 3)
+            # (jaune et zooms sur les mots retires du parcours)
             st = new_settings(); st["hook"] = m.get("hook", ""); st["hook_start"] = 0.0
             p = {"id": cid, "name": f"{par['name']} · {k:02d} {m['title']}", "parent": parent_id, "created": time.time(),
                  "source": "source.mp4", "source_name": par.get("source_name"), "status": "en attente", "words": ws,
@@ -1535,8 +1590,7 @@ def do_moments(j):
     if txt is None:
         p["status"] = "à compléter"; p["need_paste"] = True; save_project(p)
         j["message"] = "Pas de clé API : copie la demande dans Claude"; return
-    p["claude_reply"] = txt; save_project(p)
-    create_clips(p["id"], parse_moments(txt, p))
+    p["claude_reply"] = txt; p["proposals"] = parse_moments(txt, p); p["status"] = "prêt"; save_project(p)
 
 
 YUNET = os.path.join(APP, "models", "face_detection_yunet_2023mar.onnx")
@@ -1797,7 +1851,7 @@ def do_clip(j):
         [CFG["ffmpeg"], "-y", "-v", "error", "-ss", f"{a:.3f}", "-i", src, "-t", f"{b - a:.3f}",
          "-vf", drop_vf(ghosts, fps) + vf + f",setsar=1,fps={fps},setpts=PTS-STARTPTS"] + venc("work", fps) + ["-map", "0:v:0"]
         + (["-map", "0:a:0"] + audio_mix(src, 2) if par.get("has_audio", True) else ["-an"])
-        + ["-c:a", "aac", "-b:a", "320k", "-movflags", "+faststart", out], j, 2, 30 if CFG.get("auto_render", True) else 99, b - a))
+        + ["-c:a", "aac", "-b:a", "320k", "-movflags", "+faststart", out], j, 2, 30 if CFG.get("auto_render", False) else 99, b - a))
     try:  # les images fantomes viennent d'etre retirees : le rendu n'a pas besoin de relire la video pour les chercher
         json.dump({"key": f"{os.path.getsize(out)}:{int(os.path.getmtime(out))}", "frames": []}, open(os.path.join(d, "ghosts.json"), "w"))
     except OSError:
@@ -1814,7 +1868,7 @@ def do_clip(j):
     except Exception:
         pass
     save_project(p)
-    if CFG.get("auto_render", True):
+    if CFG.get("auto_render", False):
         j["note"] = "V1 automatique"
         do_render(j)
     p = load_project(p["id"])
@@ -1859,7 +1913,7 @@ def resume_jobs():
         shutil.rmtree(os.path.join(PROJ, pid, "_rendu"), ignore_errors=True)
         src_ok = os.path.exists(os.path.join(PROJ, pid, p.get("source") or "source.mp4"))
         if p.get("parent"):
-            if not src_ok and p.get("status") != "erreur":
+            if (not src_ok or p.get("status") in ("en attente", "découpage")) and p.get("status") != "erreur":  # decoupe interrompue
                 new_job("clip", pid, parent=p["parent"])
         elif not src_ok:
             continue
@@ -1938,27 +1992,6 @@ class H_(BaseHTTPRequestHandler):
             except (ConnectionResetError, BrokenPipeError, ConnectionAbortedError):
                 pass
 
-    def remote(self):
-        """Requete venue par le lien d'equipe (Cloudflare) ou d'un autre poste, et pas de ce PC."""
-        return bool(self.headers.get("Cf-Connecting-Ip") or self.headers.get("Cf-Ray")) or self.client_address[0] not in ("127.0.0.1", "::1")
-
-    def authed(self):
-        if not self.remote(): return True
-        if not CFG.get("team_password"): return False
-        ck = {}
-        for part in (self.headers.get("Cookie") or "").split(";"):
-            if "=" in part: k, v = part.strip().split("=", 1); ck[k] = v
-        return hmac.compare_digest(ck.get("mg_auth", ""), auth_token())
-
-    def gate(self, parts):
-        """True si la requete peut passer ; sinon la page de connexion (ou 401 pour l'API) est deja envoyee."""
-        if self.authed() or parts[:1] == ["login"]: return True
-        if parts[:1] == ["api"] or self.command != "GET":
-            self.send_json({"error": "Connexion nécessaire : recharge la page et entre le mot de passe."}, 401)
-        else:
-            self.send_html(LOGIN_HTML.replace("%ERR%", ""))
-        return False
-
     def send_html(self, html, code=200, extra=None):
         b = html.encode()
         self.send_response(code); self.send_header("Content-Type", "text/html; charset=utf-8")
@@ -1974,12 +2007,6 @@ class H_(BaseHTTPRequestHandler):
     def do_GET(self):
         try:
             parts, q = self.route()
-            if not self.gate(parts): return
-            if parts[:1] == ["login"]: return self.send_html(LOGIN_HTML.replace("%ERR%", ""))
-            if parts[:2] == ["api", "share"]:
-                return self.send_json({"local": not self.remote(), "on": bool(TUNNEL["proc"] and TUNNEL["proc"].poll() is None),
-                                       "url": TUNNEL["url"], "starting": TUNNEL["starting"], "error": TUNNEL["error"],
-                                       "has_password": bool(CFG.get("team_password")), "fixed": bool(CFG.get("tunnel_token"))})
             if not parts: return self.send_file(os.path.join(APP, "web", "index.html"))
             if parts[0] == "web": return self.send_file(os.path.join(APP, "web", os.path.basename(parts[-1])))
             if parts[0] == "fonts": return self.send_file(os.path.join(CFG["fonts_dir"], os.path.basename(parts[-1])))
@@ -2021,6 +2048,10 @@ class H_(BaseHTTPRequestHandler):
                 return self.send_json(sorted(out, key=lambda x: -x["created"]))
             if parts[:2] == ["api", "projects"] and len(parts) == 4 and parts[3] == "wave":
                 return self.send_json(waveform(load_project(parts[2])))
+            if parts[:2] == ["api", "projects"] and len(parts) == 4 and parts[3] == "strip":
+                return self.send_file(strip_image(load_project(parts[2]), int(q.get("n", ["40"])[0])))
+            if parts[:2] == ["api", "projects"] and len(parts) == 4 and parts[3] == "plans":
+                return self.send_json(plans_info(load_project(parts[2])))
             if parts[:2] == ["api", "projects"] and len(parts) == 4 and parts[3] == "prompt":
                 return self.send_json({"prompt": moments_prompt(load_project(parts[2]))})
             if parts[:2] == ["api", "projects"] and len(parts) == 4 and parts[3] == "publish_prompt":
@@ -2063,7 +2094,6 @@ class H_(BaseHTTPRequestHandler):
     def do_PUT(self):
         try:
             parts, q = self.route()
-            if not self.gate(parts): return
             if parts[:2] != ["api", "upload"]: return self.send_json({"error": "route inconnue"}, 404)
             fname = os.path.basename(q.get("filename", ["video.mp4"])[0])
             name = q.get("name", [fname.rsplit(".", 1)[0]])[0].strip() or "Projet"
@@ -2105,15 +2135,6 @@ class H_(BaseHTTPRequestHandler):
     def do_POST(self):
         try:
             parts0 = self.route()[0]
-            if parts0[:1] == ["login"]:
-                n = int(self.headers.get("Content-Length") or 0)
-                pw = urllib.parse.parse_qs(self.rfile.read(n).decode("utf-8", "replace")).get("password", [""])[0]
-                if CFG.get("team_password") and hmac.compare_digest(pw.encode(), CFG["team_password"].encode()):
-                    return self.send_html('<meta http-equiv="refresh" content="0;url=/">', extra=[
-                        ("Set-Cookie", f"mg_auth={auth_token()}; Path=/; Max-Age=2592000; HttpOnly; SameSite=Lax" + ("; Secure" if self.remote() else ""))])
-                time.sleep(1.5)  # ralentit les essais au hasard
-                return self.send_html(LOGIN_HTML.replace("%ERR%", '<p class="e">Mot de passe incorrect.</p>'), 401)
-            if not self.gate(parts0): return
             if parts0[:2] == ["api", "upload_chunk"]:  # un morceau d'une video envoyee en plusieurs fois
                 q = self.route()[1]; uid = re.sub(r"[^a-z0-9]", "", q.get("uid", [""])[0]); i = int(q.get("i", ["0"])[0])
                 if not uid: return self.send_json({"error": "uid manquant"}, 400)
@@ -2131,19 +2152,6 @@ class H_(BaseHTTPRequestHandler):
                         f.write(b); left -= len(b)
                 if left > 0: return self.send_json({"error": "morceau incomplet", "next": nxt}, 400)
                 open(nf, "w").write(str(nxt + 1)); return self.send_json({"ok": True, "next": nxt + 1})
-            if parts0[:2] == ["api", "share"]:  # lien d'equipe : reglable seulement depuis ce PC
-                if self.remote(): return self.send_json({"error": "Le lien d'équipe se règle sur le PC qui fait tourner l'outil."}, 403)
-                body = self.body_json(); act = body.get("action")
-                if body.get("password") is not None:
-                    pw = str(body["password"]).strip()
-                    if len(pw) < 6: return self.send_json({"error": "Mot de passe trop court (6 caractères minimum)."}, 400)
-                    save_cfg(team_password=pw)
-                if act == "on":
-                    if not CFG.get("team_password"): return self.send_json({"error": "Choisis d'abord un mot de passe d'équipe."}, 400)
-                    save_cfg(tunnel_on=True); start_tunnel()
-                elif act == "off":
-                    save_cfg(tunnel_on=False); stop_tunnel()
-                return self.send_json({"ok": True})
             parts, q = self.route(); body = self.body_json()
             if parts[:2] == ["api", "projects"] and len(parts) == 4:
                 pid, act = parts[2], parts[3]; p = load_project(pid)
@@ -2171,6 +2179,14 @@ class H_(BaseHTTPRequestHandler):
                     save_project(p)
                     return self.send_json({"ok": True, "cuts": p.get("cuts", []), "auto_cuts": silence_cuts(p),
                                            "frames": p.get("frames"), "reframe": p.get("reframe")})
+                if act == "render_all":  # « tout generer et exporter » : rendu de chaque short puis copie dans exports/
+                    ids = [m["id"] for m in p.get("moments", [])]
+                    for cid in ids:
+                        try: new_job("render", cid, note="tout générer")
+                        except Exception: pass
+                    return self.send_json(new_job("export", pid))
+                if act == "export": return self.send_json(new_job("export", pid))
+                if act == "report": return self.send_json({"ok": True, "path": make_report(pid)})
                 if act == "realign":
                     if busy(pid): return self.send_json({"error": "Un traitement est en cours sur ce projet."}, 409)
                     p = realign(p); save_project(p)
@@ -2194,8 +2210,17 @@ class H_(BaseHTTPRequestHandler):
                 if act == "transcribe": return self.send_json(new_job("transcribe", pid))
                 if act == "find_moments": return self.send_json(new_job("moments", pid))
                 if act == "paste_moments":  # reponse de Claude collee a la main (pas de cle API)
-                    ms = parse_moments(body.get("text", ""), p); p["claude_reply"] = body.get("text", ""); save_project(p)
-                    create_clips(pid, ms); return self.send_json({"ok": True, "count": len(ms)})
+                    ms = parse_moments(body.get("text", ""), p); p["claude_reply"] = body.get("text", "")
+                    p["proposals"] = ms; p["status"] = "prêt"; p.pop("need_paste", None); save_project(p)
+                    return self.send_json({"ok": True, "proposals": ms})
+                if act == "make_clips":  # passages coches : on fabrique ces shorts-la seulement
+                    props = p.get("proposals") or []
+                    pick = [props[i] for i in body.get("indices", []) if 0 <= int(i) < len(props) and not props[int(i)].get("made")]
+                    for i in body.get("indices", []):
+                        if 0 <= int(i) < len(props): props[int(i)]["made"] = True
+                    p["proposals"] = props; save_project(p)
+                    if pick: create_clips(pid, pick)
+                    return self.send_json({"ok": True, "ids": [m["id"] for m in load_project(pid).get("moments", [])]})
                 if act == "set_range":  # change le debut / la fin d'un short deja cree
                     cid = os.path.basename(str(body.get("id", "")))
                     m = next((x for x in p.get("moments", []) if x.get("id") == cid), None)
@@ -2215,7 +2240,7 @@ class H_(BaseHTTPRequestHandler):
                     if dup: return self.send_json({"error": f"Ce passage existe déjà : short {dup['k']} « {dup['title']} »."}, 409)
                     create_clips(pid, [{"start": sn[0], "end": sn[1], "title": (body.get("title") or "Passage manuel")[:60],
                                         "hook": body.get("hook", ""), "highlight": [], "zoom": [], "why": "Choisi à la main", "score": None}])
-                    return self.send_json({"ok": True})
+                    return self.send_json({"ok": True, "id": load_project(pid)["moments"][-1]["id"]})
                 if act == "light": return self.send_json(new_job("light", pid, n=int(body["n"])))
                 if act == "render":
                     if body.get("settings"): p["settings"].update(body["settings"]); save_project(p)
@@ -2272,14 +2297,6 @@ def main():
     port = int(CFG.get("port", 8765))
     srv = ThreadingHTTPServer(("127.0.0.1", port), H_)
     print(f"MG Shorts Studio : http://localhost:{port}  (Ctrl+C pour arrêter)")
-    if CFG.get("tunnel_on") and CFG.get("team_password"):  # lien d'equipe active : on le relance
-        start_tunnel()
-        def show():
-            for _ in range(60):
-                time.sleep(1)
-                if TUNNEL["url"]: print(f"Lien pour l'équipe : {TUNNEL['url']}"); return
-        threading.Thread(target=show, daemon=True).start()
-    import atexit; atexit.register(stop_tunnel)
     if "--open" in sys.argv:
         import webbrowser; threading.Timer(0.8, lambda: webbrowser.open(f"http://localhost:{port}")).start()
     try:

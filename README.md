@@ -1,6 +1,6 @@
 # MG Shorts Studio
 
-Outil interne MG Prod : transforme une vidéo longue ou un short monté en formats courts verticaux (TikTok, Reels, Shorts) habillés : recadrage sur la personne qui parle, sous-titres calés sur la voix, coupe des blancs, accroche, musique, bruitages.
+Outil interne MG Prod : transforme une vidéo longue ou un short monté en formats courts verticaux (TikTok, Reels, Shorts) habillés : recadrage sur la personne qui parle, sous-titres calés sur la voix, coupe des blancs, accroche, flash, musique. Parcours étape par étape : passages, début et fin, cadrage, sous-titres, habillage, export.
 
 Il tourne en local sur le PC (Python, ffmpeg, Whisper). Ce dépôt ne contient que le code : pas de clé API, pas de projets, pas de vidéos.
 

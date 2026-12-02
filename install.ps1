@@ -121,13 +121,6 @@ $cfg["model"] = "models/ggml-large-v3-turbo-q5_0.bin"
 if (-not $cfg["sfx_dir"]) { $s = Join-Path $Desk "SoundsPack - MG 2026"; if (Test-Path $s) { $cfg["sfx_dir"] = $s } }
 if (-not $cfg["port"]) { $cfg["port"] = 8765 }
 if (-not $cfg["projects_dir"]) { $cfg["projects_dir"] = "projets" }
-if (-not $cfg["anthropic_api_key"]) {
-  Write-Host ""
-  Write-Host "    Cle API Claude (pour que l'outil trouve seul les meilleurs moments des videos longues)."
-  Write-Host "    Colle-la puis Entree. Sans cle, appuie juste sur Entree : tu feras un copier-coller dans Claude."
-  $k = Read-Host "    Cle API"
-  $cfg["anthropic_api_key"] = "$k".Trim()
-}
 $json = $cfg | ConvertTo-Json -Depth 5
 [IO.File]::WriteAllText($cfgPath, $json, (New-Object Text.UTF8Encoding $false))
 Ok "config.json"
