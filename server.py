@@ -519,7 +519,10 @@ def drop_noise(ws):
             if len(t) > 1 and closes.search(t[1:]): i += 1; continue  # annotation d'un seul mot
             end = next((k for k in range(i + 1, min(n, i + 7)) if closes.search(ws[k]["w"].strip())), None)
             if end is not None: i = end + 1; continue
-        out.append(ws[i]); i += 1
+        w = ws[i]; i += 1
+        t2 = re.sub(r"^[-–—]+", "", w["w"].strip())  # tirets de dialogue (« - Quatre anneaux ») : retires du texte
+        if not t2.strip(): continue
+        out.append(w if t2 == w["w"] else dict(w, w=t2))
     return out
 
 
@@ -2196,7 +2199,7 @@ class H_(BaseHTTPRequestHandler):
                 p["jobs"] = [j for j in JOBS.values() if j["project"] == p["id"] and j["status"] in ("en attente", "en cours")]
                 if p.get("words"):  # transcriptions plus anciennes : on retire *Rires*, [Musique]... une fois pour toutes
                     clean = drop_noise(p["words"])
-                    if len(clean) != len(p["words"]) or not p.get("conf"):
+                    if clean != p["words"] or not p.get("conf"):
                         with LOCK:
                             q = load_project(p["id"]); q["words"] = drop_noise(q.get("words") or [])
                             attach_confidence(q); save_project(q)
