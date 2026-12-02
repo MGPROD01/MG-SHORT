@@ -107,6 +107,7 @@ select{cursor:pointer}
 .ov .flash{position:absolute;inset:0;opacity:0;background:#fff}
 .ov .sz{position:absolute;background:rgba(242,166,90,.28)}
 .szb{font-size:13px}
+.pxb{position:absolute;left:12px;top:12px;z-index:6;padding:5px 10px;border-radius:999px;background:rgba(27,27,27,.85);font:600 11px var(--h);color:var(--mu)}
 .miss{position:absolute;inset:0;display:grid;place-items:center;text-align:center;padding:30px;color:var(--mu);font-size:14px;z-index:6;background:#111}
 /* timeline */
 .tl{position:relative;border-radius:16px;background:var(--card);overflow:hidden;user-select:none;touch-action:none;cursor:pointer}
@@ -394,6 +395,7 @@ function phoneHTML(extra = ""){
   return `<div class="phonew"><div class="phone" id="phone">
     <div class="ov"><div class="sz hidden" id="sz1"></div><div class="sz hidden" id="sz2"></div><div class="sz hidden" id="sz3"></div><div class="sz hidden" id="sz4"></div>
       <div class="cap" id="cap"></div><div class="hook hidden" id="hook"></div><div class="flash" id="flash"></div></div>
+    <div class="pxb hidden" id="pxb">aperçu approximatif · version exacte en préparation…</div>
     <div class="pbar"><button id="pp" aria-label="lecture">${ICON.play}</button><span id="ptime">0:00 / 0:00</span></div>
   </div>${extra}</div>`;
 }
@@ -405,17 +407,46 @@ function mountPreview(opts){
   PREV.opts = opts; PREV.dirty = true;
   ph.classList.toggle("plain", !!opts.plain);
   ph.insertBefore(V, ph.firstChild);
-  const src = opts.plain || `/media/${enc(S.p.id)}/${S.p.source}?v=${S.p.src_v || 0}`;
   const old = ph.querySelector(".miss"); if (old) old.remove();
-  if (PREV.src !== src) {
-    PREV.src = src; V.src = src; V.load();
-    V.addEventListener("loadedmetadata", () => { if (!opts.plain) { const t = firstKept(); if (V.currentTime < t) V.currentTime = t; } }, {once: true});
+  clearTimeout(PREV.pxT);
+  if (opts.plain) setSrc(opts.plain, false);
+  else {
+    // garde l'apercu exact deja charge pour ce short ; useProxy verifie qu'il est encore a jour
+    const mine = PREV.src && PREV.src.startsWith(`/media/${enc(S.p.id)}/apercu_`);
+    if (!mine) setSrc(liveSrc(), false);
+    useProxy();
   }
   V.onerror = () => { if (!$("#phone .miss")) ph.insertAdjacentHTML("beforeend", `<div class="miss">la vidéo de ce short est introuvable ou illisible.<br>essaie « refaire la découpe » à l'étape export.</div>`); };
   ph.onclick = e => { if (e.target.closest(".pbar") && !e.target.closest("#pp")) return; togglePlay(); };
   $("#pp").onclick = e => { e.stopPropagation(); togglePlay(); };
   $("#cap").classList.toggle("hidden", !opts.subs);
   drawSafe(); tickPreview(true);
+}
+const liveSrc = () => `/media/${enc(S.p.id)}/${S.p.source}?v=${S.p.src_v || 0}`;
+function setSrc(src, exact){
+  PREV.exact = exact; V.style.objectPosition = exact ? "50% 50%" : V.style.objectPosition;
+  const b = $("#pxb"); if (b) b.classList.toggle("hidden", exact || !!PREV.opts.plain);
+  if (PREV.src === src) return;
+  const t = V.currentTime || 0, playing = PREV.src && !V.paused;
+  PREV.src = src; V.src = src; V.load();
+  V.addEventListener("loadedmetadata", () => {
+    if (PREV.opts.plain) return;
+    V.currentTime = Math.max(t, firstKept() + 0.5 / (S.p.fps || 25));
+    if (playing) V.play().catch(() => {});
+  }, {once: true});
+}
+/* aperçu exact : vidéo déjà recadrée par le serveur, exactement comme le rendu (sinon, recadrage en direct en attendant) */
+async function useProxy(){
+  if (!S.p || S.p.kind === "episode") return;
+  const pid = S.p.id; let r;
+  try { r = await api(`/api/projects/${enc(pid)}/proxy`); } catch { return; }
+  if (!S.p || S.p.id !== pid || PREV.opts.plain || !$("#phone")) return;
+  if (r.ready) setSrc(`/media/${enc(pid)}/${r.file}`, true);
+  else {
+    if (PREV.exact) setSrc(liveSrc(), false);  // l'apercu exact n'est plus a jour (cadrage change)
+    const b = $("#pxb"); if (b) b.classList.remove("hidden");
+    clearTimeout(PREV.pxT); PREV.pxT = setTimeout(useProxy, 2500);
+  }
 }
 function togglePlay(){
   if (V.paused) {
@@ -463,7 +494,7 @@ if (V.requestVideoFrameCallback) {
       const c = !V.seeking && !V.paused && inCut(meta.mediaTime + 0.5 / (S.p.fps || 25));
       if (c) {  // image d'un passage retiré : on ne la montre pas
         V.style.opacity = 0; jumpPast(c);
-      } else if (V.videoWidth) V.style.objectPosition = objPos(meta.mediaTime + 0.3 / (S.p.fps || 25), 300, 533, V.videoWidth, V.videoHeight);
+      } else if (V.videoWidth && !PREV.exact) V.style.objectPosition = objPos(meta.mediaTime + 0.3 / (S.p.fps || 25), 300, 533, V.videoWidth, V.videoHeight);
     }
     V.requestVideoFrameCallback(onFrame);
   };
@@ -485,7 +516,7 @@ function tickPreview(force){
   const t = V.currentTime || 0, ot = toOut(t), pt = $("#ptime");
   if (pt) pt.textContent = PREV.opts.plain ? `${mmss(t)} / ${mmss(V.duration || 0)}` : `${mmss(ot)} / ${mmss(outDur())}`;
   if (PREV.opts.plain) return;
-  if (!V.requestVideoFrameCallback && V.videoWidth) V.style.objectPosition = objPos(t, 300, 533, V.videoWidth, V.videoHeight);
+  if (!V.requestVideoFrameCallback && V.videoWidth && !PREV.exact) V.style.objectPosition = objPos(t, 300, 533, V.videoWidth, V.videoHeight);
   if (PREV.opts.subs) drawCaption(t, force);
   drawHookFlash(ot);
   if (S.step === "trim") drawPlayhead();

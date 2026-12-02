@@ -7,7 +7,7 @@ versions V1/V2/V3... Aucune dependance Python : uniquement la bibliotheque stand
 
 Lancer : python server.py   puis ouvrir http://localhost:8765
 """
-import array, math, json, os, re, shutil, subprocess, sys, threading, time, queue, unicodedata, uuid, mimetypes, urllib.parse, urllib.request, urllib.error
+import array, hashlib, math, json, os, traceback, re, shutil, subprocess, sys, threading, time, queue, unicodedata, uuid, mimetypes, urllib.parse, urllib.request, urllib.error
 from http.server import ThreadingHTTPServer, BaseHTTPRequestHandler
 
 APP = os.path.dirname(os.path.abspath(__file__))
@@ -883,7 +883,7 @@ def drop_vf(idx, fps):
 def source_ghosts(p, fps):
     """Fantomes de la source d'un short, gardes en cache tant que la source ne change pas."""
     src = os.path.join(pdir(p["id"]), p["source"]); cache = os.path.join(pdir(p["id"]), "ghosts.json")
-    key = f"{os.path.getsize(src)}:{int(os.path.getmtime(src))}"
+    key = f"{os.path.getsize(src)}:{int(os.path.getmtime(src))}:g2"  # g2 : nouvelle detection (images hors trajectoire)
     try:
         c = json.load(open(cache))
         if c.get("key") == key: return c["frames"]
@@ -913,7 +913,7 @@ def cut_frames(p):
     """Coupes de camera dans la video du short (numeros d'image), reperees image par image. En cache."""
     src = os.path.join(pdir(p["id"]), p["source"]); fps = p.get("fps") or 25
     cache = os.path.join(pdir(p["id"]), "coupes.json")
-    key = f"{os.path.getsize(src)}:{int(os.path.getmtime(src))}"
+    key = f"{os.path.getsize(src)}:{int(os.path.getmtime(src))}:g2"  # g2 : nouvelle detection (images hors trajectoire)
     try:
         c = json.load(open(cache))
         if c.get("key") == key: return c["frames"]
@@ -1157,6 +1157,46 @@ def make_report(pid):
         try: subprocess.Popen(["explorer", "/select,", path])
         except OSError: pass
     return path
+
+
+PROXY = {}  # id -> {"key", "thread"}
+
+
+def proxy_state(p):
+    """Apercu exact : petite video deja recadree comme le rendu (memes cadres, memes images fantomes retirees),
+    fabriquee en arriere-plan. Renvoie {"ready", "file", "key"} ; lance la fabrication si elle manque."""
+    d = pdir(p["id"]); src = os.path.join(d, p["source"])
+    if not os.path.exists(src): return {"ready": False}
+    st = p["settings"]
+    key = hashlib.md5(json.dumps([int(os.path.getmtime(src)), p.get("frames"), p.get("reframe"), st.get("face_y"),
+                                  st.get("deghost", True), 3], sort_keys=True).encode()).hexdigest()[:12]
+    out = os.path.join(d, f"apercu_{key}.mp4")
+    if os.path.exists(out): return {"ready": True, "file": os.path.basename(out), "key": key}
+    cur = PROXY.get(p["id"])
+    if not (cur and cur["key"] == key and cur["thread"].is_alive()):
+        th = threading.Thread(target=make_proxy, args=(p["id"], key, out), daemon=True)
+        PROXY[p["id"]] = {"key": key, "thread": th}; th.start()
+    return {"ready": False, "key": key}
+
+
+def make_proxy(pid, key, out):
+    try:
+        p = load_project(pid); d = pdir(pid); src = os.path.join(d, p["source"]); fps = p.get("fps") or 25
+        st = p["settings"]; n = int(round(p["duration"] * fps)) + 2
+        ghosts = source_ghosts(p, fps) if st.get("deghost", True) else []
+        cv = crop_vf(p, st, {"zoom": 1.0, "cy": float(st.get("face_y", 0.3))}, 0, n, fps).replace(f"scale={W}:{H}", "scale=360:640")
+        tmp = out + ".tmp.mp4"
+        r = run([CFG["ffmpeg"], "-y", "-v", "error", "-i", src, "-vf", drop_vf(ghosts, fps) + cv + ",setsar=1",
+                 "-c:v", "libx264", "-preset", "ultrafast", "-crf", "26", "-g", str(int(fps)), "-pix_fmt", "yuv420p",
+                 "-map", "0:v:0", "-map", "0:a:0?", "-c:a", "aac", "-b:a", "128k", "-movflags", "+faststart", tmp])
+        if r.returncode == 0 and os.path.exists(tmp):
+            os.replace(tmp, out)
+            for f in os.listdir(d):  # anciens apercus
+                if f.startswith("apercu_") and f != os.path.basename(out):
+                    try: os.remove(os.path.join(d, f))
+                    except OSError: pass
+    except Exception:
+        traceback.print_exc()
 
 
 def crop_vf(p, st, sg, f0, f1, fps):
@@ -2060,6 +2100,8 @@ class H_(BaseHTTPRequestHandler):
                 return self.send_json(waveform(load_project(parts[2])))
             if parts[:2] == ["api", "projects"] and len(parts) == 4 and parts[3] == "strip":
                 return self.send_file(strip_image(load_project(parts[2]), int(q.get("n", ["40"])[0])))
+            if parts[:2] == ["api", "projects"] and len(parts) == 4 and parts[3] == "proxy":
+                return self.send_json(proxy_state(load_project(parts[2])))
             if parts[:2] == ["api", "projects"] and len(parts) == 4 and parts[3] == "plans":
                 return self.send_json(plans_info(load_project(parts[2])))
             if parts[:2] == ["api", "projects"] and len(parts) == 4 and parts[3] == "prompt":

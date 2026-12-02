@@ -19,6 +19,11 @@ LE PARCOURS, ETAPE PAR ETAPE
   Accueil : glisse une video (ou clique pour la choisir). Les projets en cours
   sont listes dessous ; clique pour reprendre ou tu en etais.
 
+  Apercu : a chaque etape, l'apercu montre le short exactement comme il sera
+  exporte (meme cadrage, images fantomes retirees). Apres un changement de
+  cadrage, la mention "apercu approximatif" s'affiche quelques secondes, le
+  temps de preparer la version exacte.
+
   Attente : transcription, calage des sous-titres sur la voix, reperage des
   plans. Tu peux fermer la page, ca continue.
 
