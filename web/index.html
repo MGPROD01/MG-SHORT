@@ -227,7 +227,8 @@ function allCuts(p){
   const xs = (p.cuts || []).concat(p.settings && p.settings.cut_silences && p.kind !== "episode" ? (p.auto_cuts || []) : [])
     .map(c => [c[0], c[1]]).sort((a, b) => a[0] - b[0]);
   const out = [];
-  for (const c of xs) { if (out.length && c[0] <= out[out.length - 1][1] + 1e-6) out[out.length - 1][1] = Math.max(out[out.length - 1][1], c[1]); else out.push(c); }
+  // bout gardé de moins de 0,5 s entre deux coupes : retiré aussi (sinon quelques images d'un autre plan flashent)
+  for (const c of xs) { if (out.length && c[0] <= out[out.length - 1][1] + 0.5) out[out.length - 1][1] = Math.max(out[out.length - 1][1], c[1]); else out.push(c); }
   return out;
 }
 function keepRanges(p){

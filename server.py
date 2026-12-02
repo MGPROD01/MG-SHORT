@@ -311,6 +311,9 @@ def busy(pid, children=True):
 
 
 # ---------------------------------------------------------------- passages retires (In / Out)
+MIN_KEEP = 0.5  # secondes : en dessous, un bout garde entre deux coupes fait l'effet d'une image fantome
+
+
 def norm_cuts(cuts, dur, fps):
     """Nettoie la liste des passages retires : tries, cales sur les images, fusionnes, dans la video."""
     fr = lambda t: round(round(float(t) * fps) / fps, 4)
@@ -318,7 +321,7 @@ def norm_cuts(cuts, dur, fps):
     for c in sorted((sorted([float(c[0]), float(c[1])]) for c in (cuts or []) if len(c) == 2), key=lambda c: c[0]):
         a, b = max(0.0, fr(c[0])), min(fr(dur), fr(c[1]))
         if b - a < 1.5 / fps: continue
-        if out and a <= out[-1][1] + 1e-6:
+        if out and a <= out[-1][1] + MIN_KEEP:  # bout garde trop court entre deux coupes (quelques images d'un autre plan) : retire aussi
             out[-1][1] = max(out[-1][1], b)
         else:
             out.append([a, b])
