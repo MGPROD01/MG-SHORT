@@ -21,7 +21,7 @@ LE PARCOURS, ETAPE PAR ETAPE
 
   Apercu : a chaque etape, l'apercu montre le short exactement comme il sera
   exporte (meme cadrage, images fantomes retirees). Apres un changement de
-  cadrage, la mention "apercu approximatif" s'affiche quelques secondes, le
+  cadrage, la mention "apercu exact en preparation" s'affiche quelques secondes, le
   temps de preparer la version exacte.
 
   Attente : transcription, calage des sous-titres sur la voix, reperage des
@@ -35,6 +35,8 @@ LE PARCOURS, ETAPE PAR ETAPE
        glisse sur les images (ou touches I / O) puis "creer ce short".
 
   2. Debut et fin
+     - En haut : le titre du short, pourquoi il marche, son accroche et ou il
+       se trouve dans l'episode.
      - Tire les poignees vertes. Ce qui est hachure n'est pas dans le short.
      - "5 s plus tot" / "5 s plus tard" : allonge le passage. Chaque short garde
        10 s cachees avant et apres : c'est instantane. Au-dela, la suite est
@@ -57,6 +59,9 @@ LE PARCOURS, ETAPE PAR ETAPE
 
   4. Sous-titres
      - Corrige une phrase en cliquant dedans ; clic sur l'heure = l'ecouter.
+     - Les phrases encadrees en orange contiennent des mots dont Whisper n'est
+       pas sur (ils sont listes a droite). "N'afficher qu'elles" pour ne relire
+       que celles-la ; "c'est bon" si la phrase est juste.
      - Par defaut : blanc, contour noir, 3 mots par ligne, sans karaoke.
      - Style (simple, karaoke, mot a mot), couleur, taille, hauteur.
        "Plus d'options" : mots par ligne, majuscules, ponctuation.
@@ -68,7 +73,6 @@ LE PARCOURS, ETAPE PAR ETAPE
      - Flash blanc a l'ouverture (active par defaut).
      - Musique : bouton ▶ pour l'ecouter, volume ; elle baisse toute seule
        sous les voix.
-     - Preset : applique ou enregistre un jeu de reglages.
 
   6. Export
      - "Generer le short" : chaque rendu devient une version (v1, v2...).

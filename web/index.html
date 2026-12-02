@@ -147,6 +147,10 @@ select{cursor:pointer}
 .phr .tm{font:600 12px var(--h);color:var(--mu);width:44px;flex:none;cursor:pointer;background:none;border:0;padding:6px 4px;text-align:left}
 .phr .tm:hover{color:var(--mint)}
 .phr input{flex:1;min-width:0;border-color:transparent;background:var(--card)}
+.phr label.doubt input{border-color:var(--or)}
+.phr .dw{font-size:12px;color:#F2C08A;white-space:nowrap;max-width:180px;overflow:hidden;text-overflow:ellipsis}
+.phr .okb{background:none;border:1px solid var(--line2);border-radius:999px;color:var(--mu);font-size:12px;padding:6px 10px;cursor:pointer;white-space:nowrap}
+.phr .okb:hover{border-color:var(--mint);color:var(--mint)}
 .phr input:focus{border-color:var(--mint);outline:0}
 .sw{width:34px;height:34px;border-radius:50%;border:2px solid #444;cursor:pointer;padding:0}
 .sw.on{outline:2px solid var(--tx);outline-offset:2px}
@@ -398,7 +402,7 @@ function phoneHTML(extra = ""){
   return `<div class="phonew"><div class="phone" id="phone">
     <div class="ov"><div class="sz hidden" id="sz1"></div><div class="sz hidden" id="sz2"></div><div class="sz hidden" id="sz3"></div><div class="sz hidden" id="sz4"></div>
       <div class="cap" id="cap"></div><div class="hook hidden" id="hook"></div><div class="flash" id="flash"></div></div>
-    <div class="pxb hidden" id="pxb">aperçu approximatif · version exacte en préparation…</div>
+    <div class="pxb hidden" id="pxb">aperçu exact en préparation…</div>
     <div class="pbar"><button id="pp" aria-label="lecture">${ICON.play}</button><input type="range" id="pseek" min="0" max="1000" step="1" value="0" aria-label="position dans le short"><span id="ptime">0:00 / 0:00</span></div>
   </div>${extra}</div>`;
 }
@@ -935,6 +939,7 @@ function renderTrim(){
     <div class="side">
       <div><h1>début et fin du passage</h1>
         <p class="lead" style="margin-bottom:0">tire les poignées vertes sur les images. tout ce qui est hachuré ne sera pas dans le short.</p></div>
+      ${recapHTML()}
       <div class="row" id="tstats"></div>
       <div>
         <div class="tl" id="tl"><div class="th" style="background-image:url('/api/projects/${enc(p.id)}/strip?n=12')"></div><canvas id="wv" height="46"></canvas><div id="tlov"></div></div>
@@ -961,12 +966,24 @@ function renderTrim(){
   if (!S.wave) api(`/api/projects/${enc(p.id)}/wave`).then(w => { S.wave = w; drawTimeline(); }).catch(() => {});
   drawTimeline();
 }
+/* petit récap : ce qu'on est en train de monter */
+function recapHTML(){
+  const p = S.p, m = p.moment || {}, ids = shortsOfEp(), k = ids.indexOf(p.id);
+  const title = m.title || p.name, why = m.why && m.why !== "Choisi à la main" ? m.why : "";
+  const hook = (p.settings.hook || "").replace(/\*/g, "").replace(/\s*\/\s*/g, " ");
+  const where = S.ep && m.start != null ? `dans l'épisode : <span id="rcwhere">${mmss(m.start + headEnd())} → ${mmss(m.start + tailStart())}</span>` : "";
+  return `<div class="card" style="display:flex;flex-direction:column;gap:6px">
+    <div class="row" style="gap:10px"><b style="font:700 17px var(--h)">${esc(title)}</b>${k >= 0 ? `<span class="pill">short ${k + 1} / ${ids.length}</span>` : ""}</div>
+    ${why ? `<span class="sm" style="color:#D6EBDB">${esc(why)}</span>` : ""}
+    <span class="mu sm">${hook ? `accroche : « ${esc(hook)} »` : "pas d'accroche"}${where ? " · " + where : ""}</span></div>`;
+}
 function renderTrimSil(){
   const p = S.p, sil = p.auto_cuts || [], sec = sil.reduce((s, c) => s + c[1] - c[0], 0), el = $("#silc");
   if (el) el.parentElement.querySelector("span span").textContent = p.settings.cut_silences ? `${sil.length} blanc${sil.length > 1 ? "s" : ""} coupé${sil.length > 1 ? "s" : ""} · ${sec.toFixed(1)} s gagnées (en orange)` : "les pauses sont gardées";
 }
 function trimStats(){
   const el = $("#tstats"); if (!el) return;
+  const rw = $("#rcwhere"); if (rw && S.p.moment) rw.textContent = `${mmss(S.p.moment.start + headEnd())} → ${mmss(S.p.moment.start + tailStart())}`;
   el.innerHTML = `<div class="stat"><small>début</small><b>${mmss(headEnd())}</b></div><div class="stat"><small>fin</small><b>${mmss(tailStart())}</b></div>
     <div class="stat"><small>durée du short</small><b style="color:var(--mint)">${mmss(outDur())}</b></div>`;
 }
@@ -1146,6 +1163,7 @@ function renderSubs(){
   $("#main").innerHTML = `<div class="split">${phoneHTML(`<div class="row" style="justify-content:center">${szButton()}</div>`)}
     <div class="side">
       <div><h1>les sous-titres sont bons ?</h1><p class="lead" style="margin-bottom:0">corrige une phrase en cliquant dedans. clique sur l'heure pour l'écouter.</p></div>
+      <div class="row" id="doubtbar"></div>
       <div class="phr" id="phr"></div>
       <div class="row" style="gap:28px;align-items:flex-start">
         <div><div class="lbl">style</div><div class="row" style="gap:6px">${styles.map(([v, l]) => `<button class="btn ${st.sub_style === v ? "on" : ""}" data-sty="${v}">${l}</button>`).join("")}</div></div>
@@ -1172,21 +1190,38 @@ function renderSubs(){
   $("#supper").onchange = e => setSt("sub_case", e.target.checked ? "upper" : "normal");
   $("#snop").onchange = e => setSt("sub_nopunct", e.target.checked);
 }
+const DOUBT = 0.2;  // en dessous, Whisper n'est pas sûr du mot
+const doubtful = w => w.p != null && w.p < DOUBT;
 function renderPhrases(){
   const box = $("#phr"); if (!box) return;
   const ws = S.p.words, ph = phrasesOf(); S.phr = ph;
-  box.innerHTML = ph.map((ix, k) => `<label data-k="${k}"><button class="tm" data-t="${ws[ix[0]].s}">${mmss(toOut(ws[ix[0]].s))}</button>
-    <input type="text" value="${esc(ix.map(i => ws[i].w).join(" "))}" aria-label="phrase à ${mmss(toOut(ws[ix[0]].s))}"></label>`).join("")
-    || `<p class="mu">aucune parole détectée dans ce short.</p>`;
+  const nd = ph.filter(ix => ix.some(i => doubtful(ws[i]))).length, only = S.onlyDoubt && nd > 0;
+  const bar = $("#doubtbar");
+  if (bar) bar.innerHTML = nd ? `<span class="pill todo">${nd} phrase${nd > 1 ? "s" : ""} à vérifier</span>
+      <label class="row sm" style="gap:8px;cursor:pointer"><input type="checkbox" id="onlyd" ${only ? "checked" : ""}>n'afficher qu'elles</label>
+      <span class="mu sm">mots dont la transcription n'est pas sûre, en orange</span>`
+    : (ws.some(w => w.p != null) ? `<span class="pill ok">aucun mot douteux</span>` : "");
+  const od = $("#onlyd"); if (od) od.onchange = () => { S.onlyDoubt = od.checked; renderPhrases(); };
+  box.innerHTML = ph.map((ix, k) => {
+    const bad = ix.filter(i => doubtful(ws[i]));
+    if (only && !bad.length) return "";
+    return `<label data-k="${k}" class="${bad.length ? "doubt" : ""}"><button class="tm" data-t="${ws[ix[0]].s}">${mmss(toOut(ws[ix[0]].s))}</button>
+    <input type="text" value="${esc(ix.map(i => ws[i].w).join(" "))}" aria-label="phrase à ${mmss(toOut(ws[ix[0]].s))}">
+    ${bad.length ? `<span class="dw" title="mots douteux">${esc(bad.map(i => ws[i].w).join(", "))}</span><button class="okb" data-ok="${k}">c'est bon</button>` : ""}</label>`;
+  }).join("") || `<p class="mu">aucune parole détectée dans ce short.</p>`;
   box.querySelectorAll(".tm").forEach(b => b.onclick = e => { e.preventDefault(); V.currentTime = +b.dataset.t; V.play().catch(() => {}); });
   box.querySelectorAll("input").forEach(inp => inp.onchange = () => editPhrase(+inp.parentElement.dataset.k, inp.value));
+  box.querySelectorAll(".okb").forEach(b => b.onclick = e => {  // relu : plus signalé
+    e.preventDefault(); S.phr[+b.dataset.ok].forEach(i => { ws[i].p = 1; }); queueSave({words: ws}); renderPhrases();
+  });
 }
 function editPhrase(k, text){
   const ix = S.phr[k], ws = S.p.words, toks = text.trim().split(/\s+/).filter(Boolean);
   if (!ix || !ix.length) return;
   const a = ws[ix[0]].s, b = ws[ix[ix.length - 1]].e, br = ws[ix[0]].br;
   let neu;
-  if (toks.length === ix.length) neu = ix.map((i, j) => Object.assign({}, ws[i], {w: toks[j]}));
+  // phrase corrigée à la main : elle est relue, plus de mot signalé dedans
+  if (toks.length === ix.length) neu = ix.map((i, j) => Object.assign({}, ws[i], {w: toks[j], p: ws[i].p == null ? undefined : 1}));
   else {  // nombre de mots changé : on répartit le temps selon la longueur des mots
     const tot = toks.reduce((s, x) => s + x.length + 1, 0) || 1; let t = a;
     neu = toks.map(x => { const d = (b - a) * (x.length + 1) / tot, w = {w: x, s: Math.round(t * 1000) / 1000, e: Math.round((t + d - 0.02) * 1000) / 1000}; t += d; return w; });
@@ -1213,14 +1248,9 @@ function renderDress(){
   const p = S.p, st = p.settings, ml = S.music || [];
   const ideas = [...new Set([p.moment && p.moment.hook, ...((p.publish && p.publish.hooks) || [])].filter(Boolean).map(h => h.trim()))].filter(h => h !== (st.hook || "").trim());
   const hookOn = !!(st.hook || "").trim(), musOn = !!st.music;
-  const pnames = Object.keys(S.presets.items || {});
   $("#main").innerHTML = `<div class="split">${phoneHTML(`<div class="row" style="justify-content:center">${szButton()}<button class="btn" id="replay">▶ revoir le début</button></div>`)}
     <div class="side">
       <div><h1>on l'habille ?</h1><p class="lead" style="margin-bottom:0">active ce que tu veux. chaque carte n'a que l'essentiel.</p></div>
-      <div class="row"><span class="lbl" style="margin:0">preset</span>
-        <select id="preset" aria-label="preset"><option value="">—</option>${pnames.map(n => `<option ${p.preset === n ? "selected" : ""}>${esc(n)}</option>`).join("")}</select>
-        <button class="btn" id="psave">enregistrer comme preset</button>
-        <span id="psbox" class="row hidden"><input type="text" id="pname" placeholder="nom du preset"><button class="btn go" id="psok">ok</button></span></div>
       <div class="dc"><label class="tog"><span><b>accroche</b><span>le texte du début, en haut de l'image</span></span><input type="checkbox" id="thook" ${hookOn ? "checked" : ""}></label>
         ${hookOn ? `<input type="text" id="hook" value="${esc(st.hook)}" aria-label="texte de l'accroche">
           <span class="mu sm" style="margin-top:-6px">astuce : *mot* pour le mettre en couleur, / pour aller à la ligne</span>
@@ -1246,12 +1276,6 @@ function renderDress(){
   const ms = $("#msel"); if (ms) ms.onchange = () => { setSt("music", ms.value); if (DRESS.playing) { stopMusicPreview(); toggleMusicPreview(); } syncMusic(); };
   const mv = $("#mvol"); if (mv) mv.oninput = () => { setSt("music_db", +mv.value); if (DRESS.audio) DRESS.audio.volume = dbToVol(+mv.value + 8); };
   const mp = $("#mplay"); if (mp) mp.onclick = toggleMusicPreview;
-  $("#preset").onchange = e => applyPreset(e.target.value);
-  $("#psave").onclick = () => { $("#psbox").classList.remove("hidden"); $("#pname").focus(); };
-  $("#psok").onclick = async () => {
-    const name = $("#pname").value.trim(); if (!name) return;
-    try { S.presets = await api("/api/presets/save", {name, settings: S.p.settings}); toast(`preset « ${name} » enregistré`); renderDress(); } catch (e) { toast(e.message); }
-  };
 }
 function toggleMusicPreview(){
   const st = S.p.settings; if (!st.music) return;
@@ -1262,10 +1286,6 @@ function toggleMusicPreview(){
   DRESS.audio.onended = stopMusicPreview;
 }
 function stopMusicPreview(){ if (DRESS.audio) DRESS.audio.pause(); DRESS.playing = false; const b = $("#mplay"); if (b) b.textContent = "▶"; }
-function applyPreset(name){
-  const it = (S.presets.items || {})[name]; if (!it) return;
-  Object.assign(S.p.settings, it); S.p.preset = name; queueSave({settings: it}); PREV.dirty = true; toast(`preset « ${name} » appliqué`); renderDress();
-}
 
 /* =====================================================================
    6. export
@@ -1360,7 +1380,6 @@ window.addEventListener("resize", () => { if (S.step === "trim") drawTimeline();
    ===================================================================== */
 (async () => {
   try { S.sys = await api("/api/status"); S.music = S.sys.music || []; } catch { /* */ }
-  try { S.presets = await api("/api/presets"); } catch { /* */ }
   route();
 })();
 </script>

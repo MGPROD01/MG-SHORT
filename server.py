@@ -468,7 +468,7 @@ def do_transcribe(j):
     except Exception:
         aligned = 0
     j["message"] = "Repérage des changements de caméra…"; th.join()
-    p = load_project(p["id"]); p["words"] = words; p["scenes"] = sc.get("v", []); p["aligned"] = aligned
+    p = load_project(p["id"]); p["words"] = words; p["scenes"] = sc.get("v", []); p["aligned"] = aligned; p["conf"] = 1
     if p.get("kind") == "episode" and p.get("moments_mode") != "manual":
         p["status"] = "recherche des moments"; save_project(p); new_job("moments", p["id"])
     else:
@@ -480,6 +480,32 @@ def detect_scenes(src):
     r = run([CFG["ffmpeg"], "-v", "info", "-skip_loop_filter", "all", "-i", src, "-vf",
              "scale=320:-2:flags=fast_bilinear,select='gt(scene,0.25)',showinfo", "-an", "-f", "null", "-"])
     return sorted({round(float(m), 3) for m in re.findall(r"pts_time:([0-9.]+)", r.stderr)})
+
+
+DOUBT = 0.2  # en dessous, Whisper n'est pas sur du mot : il est signale « a verifier »
+
+
+def attach_confidence(p):
+    """Projets transcrits avant 2.0.9 : retrouve la confiance de Whisper de chaque mot dans son whisper.json
+    (celui du projet, ou de l'episode pour un short), d'apres le texte et l'heure. Fait une seule fois."""
+    if p.get("conf") or not p.get("words"): return False
+    js = os.path.join(pdir(p["id"]), "whisper.json"); off = 0.0
+    if not os.path.exists(js) and p.get("parent"):
+        js = os.path.join(pdir(p["parent"]), "whisper.json"); off = float((p.get("moment") or {}).get("start") or 0)
+    p["conf"] = 1
+    if not os.path.exists(js): return True
+    try:
+        raw = parse_whisper(js)
+    except Exception:
+        return True
+    import bisect
+    ts = [w["s"] for w in raw]
+    for w in p["words"]:
+        if "p" in w: continue
+        t = w["s"] + off; k = norm(w["w"]); lo, hi = bisect.bisect_left(ts, t - 1.5), bisect.bisect_right(ts, t + 1.5)
+        cand = [r for r in raw[lo:hi] if norm(r["w"]) == k and "p" in r]
+        if cand: w["p"] = min(cand, key=lambda r: abs(r["s"] - t))["p"]
+    return True
 
 
 def drop_noise(ws):
@@ -506,10 +532,13 @@ def parse_whisper(path):
             txt = t.get("text", "")
             if not txt.strip() or txt.startswith("[_") or txt.startswith("<|"): continue
             s, e = t["offsets"]["from"] / 1000, t["offsets"]["to"] / 1000
+            pr_ = t.get("p")
             if txt.startswith(" ") or not words:
                 words.append({"w": txt.strip(), "s": s, "e": e})
+                if pr_ is not None: words[-1]["p"] = round(float(pr_), 2)
             else:
                 words[-1]["w"] += txt; words[-1]["e"] = e
+                if pr_ is not None: words[-1]["p"] = round(min(words[-1].get("p", 1.0), float(pr_)), 2)
     out = []
     for w in words:
         k = norm(w["w"])
@@ -1597,9 +1626,7 @@ def new_settings():
     st = dict(DEFAULT_SETTINGS)
     ml = list_music()
     if ml: st["music"] = ml[0]
-    ps = load_presets()
-    if ps.get("default") in ps.get("items", {}): st.update(ps["items"][ps["default"]])
-    return st
+    return st  # (presets retires du parcours : un ancien preset par defaut ecrasait les nouveaux reglages)
 
 
 CLIP_PAD = 10.0  # secondes gardees avant et apres chaque passage (cachees), pour l'allonger sans refaire la decoupe
@@ -1615,7 +1642,7 @@ def create_clips(parent_id, moments):
             ia, ib = m["start"], m["end"]
             a, b = max(0.0, ia - CLIP_PAD), min(float(par["duration"]), ib + CLIP_PAD)
             fps_ = par.get("fps") or 25; a = round(round(a * fps_) / fps_, 4); b = round(round(b * fps_) / fps_, 4)
-            ws = [{"w": w["w"], "s": round(max(0, w["s"] - a), 3), "e": round(w["e"] - a, 3)}
+            ws = [dict({"w": w["w"], "s": round(max(0, w["s"] - a), 3), "e": round(w["e"] - a, 3)}, **({"p": w["p"]} if "p" in w else {}))
                   for w in drop_noise(par["words"]) if a <= (w["s"] + w["e"]) / 2 <= b]
             pad_cuts = ([[0.0, round(ia - a, 3)]] if ia - a > 0.02 else []) + ([[round(ib - a, 3), round(b - a, 3)]] if b - ib > 0.02 else [])
             # (jaune et zooms sur les mots retires du parcours)
@@ -2151,10 +2178,11 @@ class H_(BaseHTTPRequestHandler):
                 p["jobs"] = [j for j in JOBS.values() if j["project"] == p["id"] and j["status"] in ("en attente", "en cours")]
                 if p.get("words"):  # transcriptions plus anciennes : on retire *Rires*, [Musique]... une fois pour toutes
                     clean = drop_noise(p["words"])
-                    if len(clean) != len(p["words"]):
+                    if len(clean) != len(p["words"]) or not p.get("conf"):
                         with LOCK:
-                            q = load_project(p["id"]); q["words"] = drop_noise(q.get("words") or []); save_project(q)
-                        p["words"] = clean
+                            q = load_project(p["id"]); q["words"] = drop_noise(q.get("words") or [])
+                            attach_confidence(q); save_project(q)
+                        p["words"], p["conf"] = q["words"], q.get("conf")
                 p["has_api"] = bool(api_key())
                 try: p["src_v"] = int(os.path.getmtime(os.path.join(pdir(p["id"]), p["source"])))
                 except (OSError, KeyError, TypeError): p["src_v"] = 0
