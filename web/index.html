@@ -1309,6 +1309,9 @@ function renderExport(){
         ${S.ep && ids.length > 1 ? `<button class="btn" id="all">tout générer et exporter (${ids.length} shorts)</button>` : ""}
       </div>
       <span class="mu sm hidden" id="allmsg"></span>
+      <div><div class="lbl">nom des fichiers</div>
+        <div class="row"><input type="text" id="xname" value="${esc((S.ep || p).export_code || "")}" placeholder="EMISSION_2026_EP02" style="flex:1;min-width:220px;text-transform:uppercase" aria-label="nom des fichiers exportés">
+        <span class="mu sm" id="xprev"></span></div></div>
       <div><div class="lbl">versions de ce short</div><div class="vers">${vs.length ? vs.slice().reverse().map(v => `<div class="ver"><b>v${v.n}</b>
         <span>${fmtDate(v.created)} · ${(v.size / 1048576).toFixed(0)} Mo${v.note ? " · " + esc(v.note) : ""}</span>
         <button class="link sm" data-see="${v.n}">voir</button><a class="btn" href="/media/${enc(p.id)}/${v.file}?dl=1">télécharger</a>
@@ -1333,6 +1336,15 @@ function renderExport(){
   };
   $$("[data-delv]").forEach(b => confirmBtn(b, async () => { await api(`/api/projects/${enc(p.id)}/delete_version`, {n: +b.dataset.delv}); if (S.seeV === +b.dataset.delv) S.seeV = null; await reload(); renderExport(); }, "supprimer ?"));
   $("#rep").onclick = report;
+  // nom des fichiers : CODE_01.mp4, CODE_02.mp4... (garde sur l'episode pour tous ses shorts)
+  const xn = $("#xname"), owner = S.ep || p;
+  const codeOf = v => v.normalize("NFKD").replace(/[\u0300-\u036f]/g, "").replace(/[^A-Za-z0-9]+/g, "_").replace(/^_+|_+$/g, "").toUpperCase().slice(0, 60);
+  const k1 = S.ep ? ((S.ep.moments || []).find(m => m.id === p.id) || {}).k : null;
+  const showX = () => { const c = codeOf(xn.value) || "SHORT"; $("#xprev").textContent = "→ " + c + (k1 != null ? "_" + String(k1).padStart(2, "0") : "") + ".mp4"; };
+  showX(); let xT;
+  xn.oninput = () => { showX(); clearTimeout(xT); xT = setTimeout(async () => {
+    try { await api(`/api/projects/${enc(owner.id)}/save`, {export_name: xn.value}); owner.export_code = codeOf(xn.value); } catch (e) { toast(e.message); }
+  }, 500); };
   const rc = $("#recut"); if (rc) confirmBtn(rc, async () => { watchJob(await api(`/api/projects/${enc(p.id)}/transcribe`, {})); await openProject(p.id); }, "refaire ?");
   if (S.ep) { const ej = Object.values(S.jobs).find(j => j.kind === "export" && j.project === S.ep.id); if (ej) renderExportProgress(ej); }
 }

@@ -1165,9 +1165,27 @@ def nice(t):
     return re.sub(r"[^a-z0-9]+", "-", t).strip("-")[:50] or "short"
 
 
+def export_code(p):
+    """Nom des fichiers exportes, au format de l'equipe : EMISSION_2026_EP02 (majuscules, sans accents)."""
+    t = unicodedata.normalize("NFKD", p.get("export_name") or p.get("name") or "SHORT").encode("ascii", "ignore").decode()
+    return re.sub(r"_+", "_", re.sub(r"[^A-Za-z0-9]+", "_", t)).strip("_").upper()[:60] or "SHORT"
+
+
+def short_file_name(c):
+    """Nom de fichier d'un short : CODE_01.mp4 (numero du short dans l'episode)."""
+    if c.get("parent"):
+        try:
+            par = load_project(c["parent"])
+            k = next((m["k"] for m in par.get("moments", []) if m.get("id") == c["id"]), None)
+            if k is not None: return f"{export_code(par)}_{k:02d}.mp4"
+        except Exception:
+            pass
+    return f"{export_code(c)}.mp4"
+
+
 def do_export(j):
     """Copie la derniere version de chaque short de l'episode dans exports/<episode>/, avec des noms propres."""
-    par = load_project(j["project"]); out = os.path.join(EXPORTS, nice(par["name"])); os.makedirs(out, exist_ok=True)
+    par = load_project(j["project"]); out = os.path.join(EXPORTS, export_code(par)); os.makedirs(out, exist_ok=True)
     n = 0
     for m in par.get("moments", []):
         try:
@@ -1176,7 +1194,7 @@ def do_export(j):
             continue
         if not c.get("versions"): continue
         v = c["versions"][-1]
-        shutil.copy2(os.path.join(pdir(c["id"]), v["file"]), os.path.join(out, f"{nice(par['name'])}_{m['k']:02d}_{nice(m.get('title', ''))}.mp4"))
+        shutil.copy2(os.path.join(pdir(c["id"]), v["file"]), os.path.join(out, f"{export_code(par)}_{m['k']:02d}.mp4"))
         n += 1
     j["folder"] = out; j["count"] = n; j["message"] = f"{n} short{'s' if n > 1 else ''} exporté{'s' if n > 1 else ''}"
     if WIN:
@@ -2076,7 +2094,7 @@ class H_(BaseHTTPRequestHandler):
         self.send_header("Content-Length", str(end - start + 1))
         if download_name:
             q = urllib.parse.quote(download_name)
-            self.send_header("Content-Disposition", f"attachment; filename=\"{slug(download_name.rsplit('.', 1)[0])}.mp4\"; filename*=UTF-8''{q}")
+            self.send_header("Content-Disposition", f"attachment; filename=\"{re.sub(r'[^A-Za-z0-9_.-]', '_', download_name)}\"; filename*=UTF-8''{q}")
         self.end_headers()
         with open(path, "rb") as f:
             f.seek(start); left = end - start + 1
@@ -2115,7 +2133,7 @@ class H_(BaseHTTPRequestHandler):
                 if not inside(d, path): raise KeyError(rel)
                 name = None
                 if "dl" in q:
-                    pr = load_project(parts[1]); name = f"{pr['name']}_{os.path.basename(rel)}"
+                    pr = load_project(parts[1]); name = short_file_name(pr)
                 return self.send_file(path, name)
             if parts[:2] == ["api", "status"]:
                 return self.send_json({"ffmpeg": bool(shutil.which(CFG["ffmpeg"]) or os.path.exists(CFG["ffmpeg"])),
@@ -2183,6 +2201,7 @@ class H_(BaseHTTPRequestHandler):
                             q = load_project(p["id"]); q["words"] = drop_noise(q.get("words") or [])
                             attach_confidence(q); save_project(q)
                         p["words"], p["conf"] = q["words"], q.get("conf")
+                p["export_code"] = export_code(p)
                 p["has_api"] = bool(api_key())
                 try: p["src_v"] = int(os.path.getmtime(os.path.join(pdir(p["id"]), p["source"])))
                 except (OSError, KeyError, TypeError): p["src_v"] = 0
@@ -2283,6 +2302,7 @@ class H_(BaseHTTPRequestHandler):
                     if "splits" in body:  # coupures posees avec l'outil Couper (temps de la source)
                         p["splits"] = sorted({round(float(x), 3) for x in body["splits"] if 0 < float(x) < p["duration"]})
                     if "name" in body and body["name"].strip(): p["name"] = body["name"].strip()
+                    if "export_name" in body: p["export_name"] = str(body["export_name"] or "").strip()[:80]
                     save_project(p)
                     return self.send_json({"ok": True, "cuts": p.get("cuts", []), "auto_cuts": silence_cuts(p),
                                            "frames": p.get("frames"), "reframe": p.get("reframe")})

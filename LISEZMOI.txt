@@ -80,6 +80,9 @@ LE PARCOURS, ETAPE PAR ETAPE
      - "Tout generer et exporter" : genere tous les shorts de l'episode et les
        copie dans le dossier "exports\<episode>" avec des noms propres.
      - "Short suivant" passe au short suivant de l'episode.
+     - Nom des fichiers : au format de l'equipe, ex. BATTLE_DES_PROFS_2026_EP02.
+       Les shorts sortent en BATTLE_DES_PROFS_2026_EP02_01.mp4, _02.mp4...
+       (telechargement et dossier exports). A saisir une fois par episode.
 
 SIGNALER UN PROBLEME
   Bouton "signaler un probleme" (attente et export) : cree un petit fichier
