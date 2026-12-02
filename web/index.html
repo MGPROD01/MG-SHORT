@@ -240,6 +240,11 @@ const outDur = () => S.keep.reduce((s, [a, b]) => s + b - a, 0);
 function toOut(t){ for (const [a, b, o] of S.keep) { if (t < a) return o; if (t < b) return o + t - a; } return outDur(); }
 function fromOut(o){ for (const [a, b, off] of S.keep) if (o < off + (b - a)) return a + Math.max(0, o - off); return S.keep.length ? S.keep[S.keep.length - 1][1] : 0; }
 const inCut = t => S.cuts.find(([a, b]) => t >= a && t < b);
+function jumpPast(c){
+  const fps = S.p.fps || 25;
+  if (c[1] >= S.p.duration - 0.05) { V.pause(); V.currentTime = firstKept() + 0.5 / fps; return; }
+  V.currentTime = (Math.ceil(c[1] * fps - 1e-3) + 0.5) / fps;
+}
 const firstKept = () => S.keep.length ? S.keep[0][0] : 0;
 
 /* =====================================================================
@@ -400,7 +405,8 @@ function mountPreview(opts){
   PREV.opts = opts; PREV.dirty = true;
   ph.classList.toggle("plain", !!opts.plain);
   ph.insertBefore(V, ph.firstChild);
-  const src = opts.plain || `/media/${enc(S.p.id)}/${S.p.source}`;
+  const src = opts.plain || `/media/${enc(S.p.id)}/${S.p.source}?v=${S.p.src_v || 0}`;
+  const old = ph.querySelector(".miss"); if (old) old.remove();
   if (PREV.src !== src) {
     PREV.src = src; V.src = src; V.load();
     V.addEventListener("loadedmetadata", () => { if (!opts.plain) { const t = firstKept(); if (V.currentTime < t) V.currentTime = t; } }, {once: true});
@@ -413,7 +419,7 @@ function mountPreview(opts){
 }
 function togglePlay(){
   if (V.paused) {
-    if (!PREV.opts.plain && (inCut(V.currentTime) || V.currentTime >= (S.keep.length ? S.keep[S.keep.length - 1][1] - 0.05 : V.duration))) V.currentTime = firstKept();
+    if (!PREV.opts.plain && (inCut(V.currentTime) || V.currentTime >= (S.keep.length ? S.keep[S.keep.length - 1][1] - 0.05 : V.duration))) V.currentTime = firstKept() + 0.5 / (S.p.fps || 25);
     V.play().catch(() => {});
   } else V.pause();
 }
@@ -454,9 +460,9 @@ if (V.requestVideoFrameCallback) {
   const onFrame = (now, meta) => {
     PREV.vt = meta.mediaTime;
     if (S.p && !PREV.opts.plain && S.p.kind !== "episode") {
-      if (inCut(meta.mediaTime + 1e-3)) {  // image d'un passage retiré : on ne la montre pas
-        const c = inCut(meta.mediaTime + 1e-3); V.style.opacity = 0;
-        if (c[1] >= S.p.duration - 0.05) { V.pause(); V.currentTime = firstKept(); } else V.currentTime = c[1];
+      const c = !V.seeking && !V.paused && inCut(meta.mediaTime + 0.5 / (S.p.fps || 25));
+      if (c) {  // image d'un passage retiré : on ne la montre pas
+        V.style.opacity = 0; jumpPast(c);
       } else if (V.videoWidth) V.style.objectPosition = objPos(meta.mediaTime + 0.3 / (S.p.fps || 25), 300, 533, V.videoWidth, V.videoHeight);
     }
     V.requestVideoFrameCallback(onFrame);
@@ -466,9 +472,9 @@ if (V.requestVideoFrameCallback) {
 (function loop(){
   if (S.p && document.body.contains(V) && !PREV.opts.plain && S.p.kind !== "episode") {
     const fps = S.p.fps || 25;
-    if (!V.paused) {  // saute un passage retiré juste avant d'y entrer
+    if (!V.paused && !V.seeking) {  // saute un passage retiré juste avant d'y entrer
       const c = inCut(V.currentTime + 1.5 / fps);
-      if (c && !inCut(V.currentTime)) { if (c[1] >= S.p.duration - 0.05) { V.pause(); V.currentTime = firstKept(); } else V.currentTime = c[1]; }
+      if (c && c[1] > V.currentTime + 0.5 / fps) jumpPast(c);
     }
     tickPreview();
   }
@@ -921,11 +927,17 @@ function trimStats(){
 }
 async function extend(da, db){
   if (!S.ep || !S.p.moment) return;
-  const a = Math.max(0, S.p.moment.start + da), b = Math.min(S.ep.duration, S.p.moment.end + db);
+  const h = headEnd(), t = tailStart(), d = S.p.duration, o = S.p.moment.start;
+  if (da < 0 && h >= -da - 0.01) { S.undo.push(JSON.stringify(S.p.cuts || [])); setHeadTail(Math.max(0, h + da), t); V.currentTime = Math.max(0, h + da); return; }
+  if (db > 0 && d - t >= db - 0.01) { S.undo.push(JSON.stringify(S.p.cuts || [])); setHeadTail(h, Math.min(d, t + db)); V.currentTime = Math.max(0, t + db - 1); return; }
+  // plus de marge de ce côté : on recoupe le passage dans l'épisode (le travail fait est gardé)
+  const head = o + h + Math.min(0, da), tail = o + t + Math.max(0, db);
+  if (da < 0 && o <= 0.01) { toast("c'est déjà le début de l'épisode"); return; }
+  if (db > 0 && o + d >= S.ep.duration - 0.01) { toast("c'est déjà la fin de l'épisode"); return; }
   try {
     await flushSave();
-    await api(`/api/projects/${enc(S.ep.id)}/set_range`, {id: S.p.id, start: a, end: b});
-    toast("passage allongé : le short se refait"); await openProject(S.p.id, "trim");
+    await api(`/api/projects/${enc(S.ep.id)}/set_range`, {id: S.p.id, start: Math.max(0, head - 10), end: Math.min(S.ep.duration, tail + 10), head, tail});
+    toast("on récupère la suite dans l'épisode…"); await openProject(S.p.id, "trim");
   } catch (e) { toast(e.message); }
 }
 function undoCut(){ const u = S.undo.pop(); if (u) setCuts(JSON.parse(u), false); else toast("rien à annuler"); }

@@ -31,8 +31,9 @@ LE PARCOURS, ETAPE PAR ETAPE
 
   2. Debut et fin
      - Tire les poignees vertes. Ce qui est hachure n'est pas dans le short.
-     - "5 s plus tot" / "5 s plus tard" : allonge le passage dans l'episode
-       (le short se refait en gardant tes corrections).
+     - "5 s plus tot" / "5 s plus tard" : allonge le passage. Chaque short garde
+       10 s cachees avant et apres : c'est instantane. Au-dela, la suite est
+       recuperee dans l'episode (le short se refait en gardant tes corrections).
      - "Enlever un morceau" : glisse sur les images. Clic sur un morceau rouge
        = le remettre. Ctrl+Z annule.
      - "Couper les blancs et les euh" (coche par defaut) : en orange.
@@ -40,6 +41,9 @@ LE PARCOURS, ETAPE PAR ETAPE
 
   3. Cadrage
      - Un plan a la fois. Fais glisser l'image pour recadrer.
+     - Le cadrage auto reste fixe pendant un plan (pas de saute a chaque
+       mouvement) ; il ne change qu'aux changements de camera ou quand une
+       autre personne prend vraiment la parole.
      - Les plans en orange sont a verifier (personne trouvee au bord ou pas de
        visage). "Ce plan est bon" passe au suivant a verifier.
      - "Appliquer aux plans du meme angle" : meme cadrage pour tous les plans

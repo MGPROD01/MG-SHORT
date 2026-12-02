@@ -84,7 +84,7 @@ DEFAULT_SETTINGS = {
     "hook_color": "#FFFFFF", "hook_hl": "#FFE100", "hook_outline": 10, "hook_outline_color": "#000000",
     "hook_shadow": 5, "hook_shadow_color": "#000000", "hook_box": False, "hook_box_color": "#FFE100",
     "hook_in": "pop", "hook_in_ms": 250, "hook_out": "fondu", "hook_out_ms": 150,
-    "flash": True, "flash_dur": 0.5, "flash_color": "#FFFFFF", "flash_sfx": False, "flash_db": -6,
+    "flash": True, "flash_dur": 0.5, "flash_color": "#FFFFFF", "flash_sfx": True, "flash_db": -6,
     "music": "", "music_db": -26, "music_offset": 0,
     "sub_size": 84, "sub_y": 0.67, "sub_words": 3, "sub_chars": 14, "sub_case": "upper",
     "punch_amount": 1.3, "punch_len": 1.2, "face_y": 0.30, "deghost": True,
@@ -1083,15 +1083,21 @@ def _plans_info(p):
     groups = list(range(len(sig)))  # meme angle : petites images qui se ressemblent (liaison simple, seuil regle sur des vrais plans)
     for i in range(len(sig)):
         for k in range(i):
-            if groups[i] != groups[k] and dist(sig[i], sig[k]) < 27:
+            if groups[i] != groups[k] and dist(sig[i], sig[k]) < 32:
                 old, new = groups[i], groups[k]; groups = [new if g == old else g for g in groups]
     ren = {g: n for n, g in enumerate(dict.fromkeys(groups))}; groups = [ren[g] for g in groups]
+    keep = [0] if plans else []  # plans voisins qui se ressemblent : un seul plan a regler
+    for k in range(1, len(plans)):
+        if groups[k] == groups[keep[-1]] and dist(sig[k], sig[k - 1]) < 27 and abs(plans[k][0] - plans[k - 1][1]) < 0.05:
+            plans[keep[-1]] = (plans[keep[-1]][0], plans[k][1]); continue
+        keep.append(k)
+    imgs = {i: k for i, k in enumerate(keep)}; plans = [plans[k] for k in keep]; groups = [groups[k] for k in keep]
     out = []
     for k, (a, b) in enumerate(plans):
         fx, fy = frame_at(p, a + 0.001)
         auto = [f for f in p.get("frames") or [] if f[0] <= a + 0.001]
         noface = bool(p.get("wide")) and bool(auto) and auto[-1][2] is None
-        out.append({"k": k, "a": a, "b": b, "img": f"plans/{k}.jpg", "group": groups[k],
+        out.append({"k": k, "a": a, "b": b, "img": f"plans/{imgs[k]}.jpg", "group": groups[k],
                     "warn": noface or fx < 0.15 or fx > 0.85})
     json.dump({"key": key, "plans": out}, open(cache, "w"))
     return out
@@ -1360,12 +1366,8 @@ Pour chaque passage :
 - "start", "end" : en secondes, repris des horodatages
 - "title" : titre court pour l'équipe (5 mots maximum)
 - "hook" : texte affiché à l'écran au début, 3 à 7 mots, qui donne envie de regarder sans dévoiler la chute. Mets le mot clé entre *étoiles*. Un « / » force un retour à la ligne.
-- "highlight" : 2 à 6 mots prononcés dans le passage, recopiés exactement, à passer en jaune (mots forts, chiffres, noms)
-- "zoom" : 0 à 3 mots prononcés dans le passage, recopiés exactement, sur lesquels faire un zoom (réaction, chute, moment fort)
 - "why" : une phrase qui dit pourquoi ce passage marche
 - "score" : potentiel viral de 1 à 10
-- "caption" : légende du post, 1 à 3 phrases courtes, sans dévoiler la chute, qui finit par une question ou une invitation à commenter
-- "hashtags" : 5 à 8 hashtags pertinents, sans le #
 - "hooks" : 2 autres accroches possibles, même format que "hook"
 
 Réponds uniquement avec un objet JSON de la forme {{"moments": [...]}}.
@@ -1468,8 +1470,11 @@ def parse_moments(text, p):
         raw = json.loads(t)
     except ValueError:
         m = re.search(r"\{.*\}", t, re.S)
-        if not m: raise ValueError("La réponse ne contient pas de JSON. Recopie toute la réponse de Claude.")
-        raw = json.loads(m.group(0))
+        if not m: raise ValueError("La réponse collée n'est pas celle de Claude, ou elle est incomplète : recopie-la en entier.")
+        try:
+            raw = json.loads(m.group(0))
+        except ValueError:
+            raise ValueError("La réponse collée est incomplète ou abîmée : attends que Claude ait fini d'écrire, puis recopie-la en entier.")
     items = raw.get("moments", []) if isinstance(raw, dict) else raw
     words, dur = p.get("words", []), p["duration"]
     taken = [(m["start"], m["end"]) for m in p.get("moments", [])]
@@ -1532,6 +1537,9 @@ def new_settings():
     return st
 
 
+CLIP_PAD = 10.0  # secondes gardees avant et apres chaque passage (cachees), pour l'allonger sans refaire la decoupe
+
+
 def create_clips(parent_id, moments):
     with LOCK:
         par = load_project(parent_id)
@@ -1539,16 +1547,19 @@ def create_clips(parent_id, moments):
         for k, m in enumerate(moments, k0 + 1):
             cid = f"{parent_id}_C{k:02d}"; d = os.path.join(PROJ, cid)
             shutil.rmtree(d, ignore_errors=True); os.makedirs(d)
-            a, b = m["start"], m["end"]
+            ia, ib = m["start"], m["end"]
+            a, b = max(0.0, ia - CLIP_PAD), min(float(par["duration"]), ib + CLIP_PAD)
+            fps_ = par.get("fps") or 25; a = round(round(a * fps_) / fps_, 4); b = round(round(b * fps_) / fps_, 4)
             ws = [{"w": w["w"], "s": round(max(0, w["s"] - a), 3), "e": round(w["e"] - a, 3)}
                   for w in par["words"] if a <= (w["s"] + w["e"]) / 2 <= b]
+            pad_cuts = ([[0.0, round(ia - a, 3)]] if ia - a > 0.02 else []) + ([[round(ib - a, 3), round(b - a, 3)]] if b - ib > 0.02 else [])
             # (jaune et zooms sur les mots retires du parcours)
             st = new_settings(); st["hook"] = m.get("hook", ""); st["hook_start"] = 0.0
             p = {"id": cid, "name": f"{par['name']} · {k:02d} {m['title']}", "parent": parent_id, "created": time.time(),
                  "source": "source.mp4", "source_name": par.get("source_name"), "status": "en attente", "words": ws,
                  "scenes": [round(c - a, 3) for c in par.get("scenes", []) if a + 0.2 < c < b - 0.2],
                  "versions": [], "settings": st, "duration": round(b - a, 3), "fps": par.get("fps") or 25,
-                 "width": W, "height": H, "has_audio": par.get("has_audio", True), "moment": m}
+                 "width": W, "height": H, "has_audio": par.get("has_audio", True), "moment": dict(m, start=a, end=b), "cuts": pad_cuts}
             if m.get("publish"):
                 p["publish"] = dict(m["publish"], hooks=[h for h in [m.get("hook", "")] + m["publish"].get("hooks", []) if h][:4])
             json.dump(p, open(os.path.join(d, "project.json"), "w", encoding="utf-8"), ensure_ascii=False, indent=1)
@@ -1557,7 +1568,7 @@ def create_clips(parent_id, moments):
         par["status"] = "prêt"; par.pop("need_paste", None); save_project(par)
 
 
-def reslice_clip(par, cid, a, b):
+def reslice_clip(par, cid, a, b, head=None, tail=None):
     """Recale un short sur [a, b] de la video longue en gardant le travail deja fait dessus :
     corrections de mots, jaune, zooms, bruitages, passages retires et habillage. Puis le refabrique."""
     c = load_project(cid); old = c["moment"]["start"]; old_end = old + c["duration"]
@@ -1573,10 +1584,15 @@ def reslice_clip(par, cid, a, b):
     c["reframe"] = [dict(r, a=round(max(0, r["a"] + old - a), 3), b=round(min(b - a, r["b"] + old - a), 3))
                     for r in c.get("reframe", []) if r["b"] + old > a and r["a"] + old < b]
     c["splits"] = [round(x + old - a, 3) for x in c.get("splits", []) if a < x + old < b]
+    if head is not None:  # debut voulu (temps de la video longue) : on cache ce qui est avant
+        c["cuts"] = [x for x in c["cuts"] if x[0] > 0.01] + ([[0.0, round(head - a, 3)]] if head - a > 0.02 else [])
+    if tail is not None:
+        c["cuts"] = [x for x in c["cuts"] if x[1] < b - a - 0.01] + ([[round(tail - a, 3), round(b - a, 3)]] if b - tail > 0.02 else [])
+    c["cuts"].sort()
     c["duration"] = round(b - a, 3); c["moment"] = dict(c["moment"], start=a, end=b)
     c["status"] = "en attente"; c.pop("last_error", None); save_project(c)
     for m in par.get("moments", []):
-        if m.get("id") == cid: m["start"], m["end"] = a, b
+        if m.get("id") == cid: m["start"], m["end"] = (head if head is not None else a), (tail if tail is not None else b)
     save_project(par)
     new_job("clip", cid, parent=par["id"])
 
@@ -1714,24 +1730,11 @@ def speaker_plan(src, a, b, fps, iw, ih, scenes, words):
     plan = []
 
     def follow(t, start, end):
-        """Suit une personne de l'image start a end : cadre sur sa position du moment (mediane sur ~1 s),
-        et recadre si elle s'eloigne du centre (tete pres du bord) pendant plus d'une demi-seconde."""
+        """Cadre fixe sur une personne de l'image start a end : sa position mediane sur tout le morceau.
+        On ne suit plus chaque mouvement (ca faisait des sautes) : si elle sort un peu du cadre, tant pis."""
         pts = [q for q in t["pts"] if start <= q[0] < end] or t["pts"]
         med = lambda v: sorted(v)[len(v) // 2]
-        win = lambda k: pts[k:k + 9]  # ~1 s d'observations (8 par seconde)
-        cur_x, cur_y = med([q[1] for q in win(0)]), med([q[2] for q in win(0)])
-        out = [(start, cur_x, cur_y)]; away = None
-        for k, q in enumerate(pts):
-            if abs(q[1] - cur_x) > cw * 0.2:
-                if away is None: away = k
-                if (q[0] - pts[away][0]) / fps >= 0.5 and (pts[away][0] - out[-1][0]) / fps >= 1.5:
-                    f = pts[away][0]; j0 = snap_jump(f - 3, f + 3)  # sur un changement de camera s'il y en a un
-                    f = j0 if j0 else f
-                    cur_x, cur_y = med([z[1] for z in win(away)]), med([z[2] for z in win(away)])
-                    out.append((max(out[-1][0] + 1, f), cur_x, cur_y)); away = None
-            else:
-                away = None
-        return out
+        return [(start, med([q[1] for q in pts]), med([q[2] for q in pts]))]
     last = (0.5, None)
     for c0, c1 in zip(cuts, cuts[1:]):
         o = [(f, fs) for f, fs in obs if c0 <= f < c1]
@@ -1801,7 +1804,7 @@ def speaker_plan(src, a, b, fps, iw, ih, scenes, words):
             if best[1] is cur or best[0] < 0.6 or best[0] < 1.4 * second[0]:
                 cand = None; continue
             if cand is not best[1]: cand, since = best[1], f
-            if (f - since) / fps >= 0.6 and (f - segs[-1][0]) / fps >= 1.0:  # parole confirmee, pas de ping-pong
+            if (f - since) / fps >= 1.2 and (f - segs[-1][0]) / fps >= 3.0:  # vraie prise de parole, pas de ping-pong
                 # bascule sur l'image exacte d'un changement de caméra s'il y en a un juste avant ; sinon un peu avant la phrase
                 sw = snap_jump(since - int(0.8 * fps), since + int(0.2 * fps)) or since - int(0.25 * fps)
                 sw = max(segs[-1][0] + 1, sw)
@@ -1835,9 +1838,10 @@ def do_clip(j):
     # Le short garde l'image LARGE du passage : le cadrage 9:16 se fait au rendu, clip par clip,
     # d'apres le plan automatique (qui parle) et les recadrages faits a la main dans l'apercu.
     frames = []
+    calm = max(0.05, (ih * 9 / 16) / max(iw, 1) * 0.25)  # petit decalage : on garde le cadre d'avant (pas de saute)
     for f0, fx, fy in plan:
         while f0 in gset: f0 += 1  # l'image fantome est remplacee par celle d'avant : on change de cadre juste apres
-        if not frames or abs(frames[-1][1] - fx) > 0.01: frames.append([round(f0 / fps, 6), round(float(fx), 4), None if fy is None else round(float(fy), 3)])
+        if not frames or abs(frames[-1][1] - fx) > calm: frames.append([round(f0 / fps, 6), round(float(fx), 4), None if fy is None else round(float(fy), 3)])
     cap = 1440 if iw >= ih else 1920  # assez de definition pour recadrer, sans fichier enorme
     vf = f"scale=-2:{min(cap, ih - ih % 2)}:flags=lanczos" if ih > cap else "null"
     ys = [fy for _, _, fy in plan if fy is not None]
@@ -2079,6 +2083,8 @@ class H_(BaseHTTPRequestHandler):
                     p["auto_cuts"] = silence_cuts(p)
                 p["jobs"] = [j for j in JOBS.values() if j["project"] == p["id"] and j["status"] in ("en attente", "en cours")]
                 p["has_api"] = bool(api_key())
+                try: p["src_v"] = int(os.path.getmtime(os.path.join(pdir(p["id"]), p["source"])))
+                except (OSError, KeyError, TypeError): p["src_v"] = 0
                 return self.send_json(p)
             if parts[:2] == ["api", "jobs"]: return self.send_json(JOBS[parts[2]])
             self.send_json({"error": "route inconnue"}, 404)
@@ -2226,9 +2232,15 @@ class H_(BaseHTTPRequestHandler):
                     m = next((x for x in p.get("moments", []) if x.get("id") == cid), None)
                     if not m: return self.send_json({"error": "Short introuvable."}, 404)
                     if busy(cid): return self.send_json({"error": "Ce short est en cours de fabrication : attends qu'il se termine."}, 409)
-                    sn = snap(float(body["start"]), float(body["end"]), p.get("words", []), p["duration"])
+                    st_, en_ = max(0.0, float(body["start"])), min(float(p["duration"]), float(body["end"]))
+                    hd, tl = body.get("head"), body.get("tail")
+                    if hd is not None or tl is not None:  # allonger : bornes exactes, la marge cachee autour
+                        fps_ = p.get("fps") or 25
+                        sn = (round(round(st_ * fps_) / fps_, 4), round(round(en_ * fps_) / fps_, 4))
+                    else:
+                        sn = snap(st_, en_, p.get("words", []), p["duration"])
                     if not sn: return self.send_json({"error": "Passage trop court ou sans paroles."}, 400)
-                    reslice_clip(p, cid, *sn)
+                    reslice_clip(p, cid, *sn, head=None if hd is None else max(sn[0], float(hd)), tail=None if tl is None else min(sn[1], float(tl)))
                     return self.send_json({"ok": True, "start": sn[0], "end": sn[1]})
                 if act == "add_moment" and not p.get("words"):
                     return self.send_json({"error": "La transcription n'est pas encore finie : attends qu'elle se termine."}, 409)
