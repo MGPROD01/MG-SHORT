@@ -680,7 +680,8 @@ def chunks(words, max_words, max_chars):
 
 
 YEL, WHI = "&H0000E1FF&", "&H00FFFFFF&"
-PUNCT = re.compile(r"[.,;:!?…«»\"“”()\[\]¿¡]+")  # ponctuation retiree des sous-titres (les apostrophes restent)
+PUNCT = re.compile(r"[.,;:!?…«»\"“”()\[\]¿¡*]+|^[-–—]+|[-–—]+$")  # ponctuation retiree des sous-titres, tirets de dialogue compris
+# (les apostrophes et les traits d'union a l'interieur des mots restent : « peut-être »)
 
 
 def ass_col(hexcol, alpha="00"):
