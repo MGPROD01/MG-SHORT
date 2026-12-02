@@ -4,7 +4,17 @@ Outil interne MG Prod : transforme une vidéo longue ou un short monté en forma
 
 Il tourne en local sur le PC (Python, ffmpeg, Whisper). Ce dépôt ne contient que le code : pas de clé API, pas de projets, pas de vidéos.
 
-## Installer (première fois)
+## Installer sur Mac (puce Apple)
+
+Dans le Terminal :
+
+```
+curl -fsSL https://raw.githubusercontent.com/MGPROD01/MG-SHORT/main/install_mac.sh | bash
+```
+
+Puis double-cliquer sur « MG Shorts Studio » sur le Bureau.
+
+## Installer sur Windows (première fois)
 
 1. Télécharger le dépôt (Code → Download ZIP) et le dézipper.
 2. Double-cliquer sur `install.bat`.

@@ -12,6 +12,7 @@ from http.server import ThreadingHTTPServer, BaseHTTPRequestHandler
 
 APP = os.path.dirname(os.path.abspath(__file__))
 WIN = os.name == "nt"
+MAC = sys.platform == "darwin"
 NOWIN = 0x08000000 if WIN else 0
 
 DEFAULT_CFG = {
@@ -125,7 +126,8 @@ def gpu_encoder():
     """Encodeur materiel utilisable sur ce PC (teste une fois) : h264_nvenc (Nvidia), h264_qsv (Intel), h264_amf (AMD) ou None."""
     if "name" in _ENC: return _ENC["name"]
     want = (CFG.get("encoder") or "auto").lower(); name = None
-    cands = [] if want == "cpu" else ([want] if want.startswith("h264_") else ["h264_nvenc", "h264_qsv", "h264_amf"])
+    cands = [] if want == "cpu" else ([want] if want.startswith("h264_") else
+                                      (["h264_videotoolbox"] if MAC else ["h264_nvenc", "h264_qsv", "h264_amf"]))
     for c in cands:
         pf = "nv12" if c == "h264_qsv" else "yuv420p"
         try:
@@ -147,6 +149,8 @@ def venc(kind, fps=25):
         return ["-c:v", e, "-preset", "p5", "-tune", "hq", "-rc", "vbr", "-cq", str(q), "-b:v", "0", "-g", g, "-pix_fmt", "yuv420p"]
     if e == "h264_qsv":
         return ["-c:v", e, "-preset", "medium", "-global_quality", str(q + 1), "-g", g, "-pix_fmt", "nv12"]
+    if e == "h264_videotoolbox":  # puce Apple (Mac) : qualite 0-100
+        return ["-c:v", e, "-q:v", str({"final": 66, "work": 78, "light": 50}[kind]), "-g", g, "-pix_fmt", "yuv420p"]
     if e == "h264_amf":
         return ["-c:v", e, "-quality", "quality", "-rc", "cqp", "-qp_i", str(q), "-qp_p", str(q + 2), "-g", g, "-pix_fmt", "yuv420p"]
     pre = {"final": "fast", "work": "veryfast", "light": "fast"}[kind]
@@ -1168,6 +1172,15 @@ def nice(t):
     return re.sub(r"[^a-z0-9]+", "-", t).strip("-")[:50] or "short"
 
 
+def open_folder(path, select=False):
+    """Ouvre le dossier (ou montre le fichier) dans l'Explorateur sur Windows, le Finder sur Mac."""
+    try:
+        if WIN: subprocess.Popen(["explorer", "/select,", path] if select else ["explorer", path])
+        elif MAC: subprocess.Popen(["open", "-R", path] if select else ["open", path])
+    except OSError:
+        pass
+
+
 def export_code(p):
     """Nom des fichiers exportes, au format de l'equipe : EMISSION_2026_EP02 (majuscules, sans accents)."""
     t = unicodedata.normalize("NFKD", p.get("export_name") or p.get("name") or "SHORT").encode("ascii", "ignore").decode()
@@ -1200,9 +1213,7 @@ def do_export(j):
         shutil.copy2(os.path.join(pdir(c["id"]), v["file"]), os.path.join(out, f"{export_code(par)}_{m['k']:02d}.mp4"))
         n += 1
     j["folder"] = out; j["count"] = n; j["message"] = f"{n} short{'s' if n > 1 else ''} exporté{'s' if n > 1 else ''}"
-    if WIN:
-        try: subprocess.Popen(["explorer", out])
-        except OSError: pass
+    open_folder(out)
 
 
 def make_report(pid):
@@ -1222,9 +1233,7 @@ def make_report(pid):
             if p.get("parent"):
                 pp = os.path.join(pdir(p["parent"]), "project.json")
                 if os.path.exists(pp): z.write(pp, "episode_project.json")
-    if WIN:
-        try: subprocess.Popen(["explorer", "/select,", path])
-        except OSError: pass
+    open_folder(path, select=True)
     return path
 
 
@@ -2427,8 +2436,8 @@ class H_(BaseHTTPRequestHandler):
                 elif act == "default":
                     ps["default"] = name if name in ps["items"] else None
                 save_presets(ps); return self.send_json(ps)
-            if parts[:2] == ["api", "reveal"] and WIN:  # ouvre le dossier du projet dans l'Explorateur
-                subprocess.Popen(["explorer", pdir(body["id"])]); return self.send_json({"ok": True})
+            if parts[:2] == ["api", "reveal"] and (WIN or MAC):  # ouvre le dossier du projet (Explorateur / Finder)
+                open_folder(pdir(body["id"])); return self.send_json({"ok": True})
             self.send_json({"error": "route inconnue"}, 404)
         except KeyError as e:
             self.send_json({"error": f"introuvable : {e}"}, 404)

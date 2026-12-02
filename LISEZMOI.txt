@@ -15,6 +15,22 @@ INSTALLATION (une seule fois)
      pendant que tu travailles.
   Mises a jour : automatiques a chaque lancement (depuis GitHub).
 
+INSTALLATION SUR MAC (puce Apple M1 a M4)
+  1. Ouvre le Terminal (Cmd + Espace, tape "Terminal", Entree).
+  2. Colle cette ligne puis Entree :
+       curl -fsSL https://raw.githubusercontent.com/MGPROD01/MG-SHORT/main/install_mac.sh | bash
+     Le mot de passe du Mac est demande une fois (rien ne s'affiche quand tu
+     tapes, c'est normal). Compter 10 a 20 minutes la premiere fois : Homebrew,
+     ffmpeg, Whisper, Python et le modele Whisper (550 Mo) s'installent.
+     Si le Mac demande l'acces au Bureau pour le Terminal : accepter.
+  3. Double-clique sur "MG Shorts Studio" sur le Bureau. Garde la fenetre du
+     Terminal ouverte pendant que tu travailles.
+  L'outil est installe dans ton dossier personnel : "MG Shorts Studio".
+  Musiques : depose les .wav ou .mp3 dans "MG Shorts Studio/musiques" (ou mets
+  les ES_*.wav sur le Bureau avant l'installation). Son du flash :
+  Flash_good_one.wav dans "MG Shorts Studio/sons".
+  Mises a jour : automatiques a chaque lancement, comme sur Windows.
+
 LE PARCOURS, ETAPE PAR ETAPE
   Accueil : glisse une video (ou clique pour la choisir). Les projets en cours
   sont listes dessous ; clique pour reprendre ou tu en etais.
