@@ -1324,14 +1324,22 @@ def plan_segments(p, st):
     return m
 
 
+def state_sig(p):
+    """Empreinte de tout ce qui change le short : sert a savoir si la derniere version est a jour."""
+    keep = {k: p.get(k) for k in ("words", "cuts", "reframe", "frames", "splits", "duration", "source")}
+    keep["settings"] = {k: v for k, v in (p.get("settings") or {}).items()}
+    return hashlib.md5(json.dumps(keep, sort_keys=True, default=str).encode()).hexdigest()[:12]
+
+
 def do_render(j):
     """Rendu en une seule passe ffmpeg : chaque plan (zoom) est une entree, les passages retires et les blancs
     sont enleves a l'image pres (select / aselect), puis concat, sous-titres, flash, musique, bruitages."""
-    p = load_project(j["project"]); d = pdir(p["id"])
+    p = load_project(j["project"]); d = pdir(p["id"]); sig0 = state_sig(p)
     st = dict(p["settings"]); st.update(j.get("settings") or {})
     if p.get("wide") and p.get("frames"):
         with LOCK:
             p = snap_to_cuts(load_project(p["id"])); save_project(p)
+        sig0 = state_sig(p)
     n = max([v["n"] for v in p.get("versions", [])] + [0]) + 1
     vdir = os.path.join(d, "versions"); os.makedirs(vdir, exist_ok=True)
     work = os.path.join(d, "_rendu"); shutil.rmtree(work, ignore_errors=True); os.makedirs(work)
@@ -1445,7 +1453,7 @@ def do_render(j):
     shutil.rmtree(work, ignore_errors=True)
     p = load_project(p["id"])
     p.setdefault("versions", []).append({"n": n, "file": f"versions/V{n}.mp4", "created": time.time(),
-                                         "settings": st, "size": os.path.getsize(out), "note": j.get("note", "")})
+                                         "settings": st, "size": os.path.getsize(out), "note": j.get("note", ""), "sig": sig0})
     p["status"] = "prêt"; save_project(p)
     j["version"] = n
 
@@ -2205,6 +2213,8 @@ class H_(BaseHTTPRequestHandler):
                             attach_confidence(q); save_project(q)
                         p["words"], p["conf"] = q["words"], q.get("conf")
                 p["export_code"] = export_code(p)
+                vs_ = p.get("versions") or []
+                p["dirty"] = p.get("kind") != "episode" and (not vs_ or vs_[-1].get("sig") != state_sig(p))
                 p["has_api"] = bool(api_key())
                 try: p["src_v"] = int(os.path.getmtime(os.path.join(pdir(p["id"]), p["source"])))
                 except (OSError, KeyError, TypeError): p["src_v"] = 0

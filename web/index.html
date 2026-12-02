@@ -261,6 +261,7 @@ const firstKept = () => S.keep.length ? S.keep[0][0] : 0;
 let pending = null, saveT = null;
 function queueSave(part){
   if (!S.p) return;
+  S.p.dirty = true;  // la derniere version n'est plus a jour
   if (pending && pending.pid !== S.p.id) flushSave();
   if (!pending) pending = {pid: S.p.id, body: {}};
   if (part.settings) pending.body.settings = Object.assign(pending.body.settings || {}, part.settings);
@@ -1168,6 +1169,7 @@ function renderSubs(){
     <div class="side">
       <div><h1>les sous-titres sont bons ?</h1><p class="lead" style="margin-bottom:0">corrige une phrase en cliquant dedans. clique sur l'heure pour l'écouter.</p></div>
       <div class="row" id="doubtbar"></div>
+      <div class="card stack hidden" id="relu" style="gap:14px"></div>
       <div class="phr" id="phr"></div>
       <div class="row" style="gap:28px;align-items:flex-start">
         <div><div class="lbl">style</div><div class="row" style="gap:6px">${styles.map(([v, l]) => `<button class="btn ${st.sub_style === v ? "on" : ""}" data-sty="${v}">${l}</button>`).join("")}</div></div>
@@ -1205,6 +1207,10 @@ function renderPhrases(){
       <label class="row sm" style="gap:8px;cursor:pointer"><input type="checkbox" id="onlyd" ${only ? "checked" : ""}>n'afficher qu'elles</label>
       <span class="mu sm">mots dont la transcription n'est pas sûre, en orange</span>`
     : (ws.some(w => w.p != null) ? `<span class="pill ok">aucun mot douteux</span>` : "");
+  if (bar) {
+    bar.insertAdjacentHTML("afterbegin", `<button class="btn go" id="relub">✨ relecture par claude</button>`);
+    $("#relub").onclick = openRelu;
+  }
   const od = $("#onlyd"); if (od) od.onchange = () => { S.onlyDoubt = od.checked; renderPhrases(); };
   box.innerHTML = ph.map((ix, k) => {
     const bad = ix.filter(i => doubtful(ws[i]));
@@ -1219,7 +1225,61 @@ function renderPhrases(){
     e.preventDefault(); S.phr[+b.dataset.ok].forEach(i => { ws[i].p = 1; }); queueSave({words: ws}); renderPhrases();
   });
 }
-function editPhrase(k, text){
+/* relecture des sous-titres par Claude : copier la demande, coller dans Claude, recoller la réponse */
+function reluPrompt(){
+  const ws = S.p.words, ph = phrasesOf(); S.reluPh = ph;
+  const ctx = [S.ep ? `Émission : ${S.ep.name}` : `Vidéo : ${S.p.name}`, S.p.moment && S.p.moment.title ? `Passage : ${S.p.moment.title}` : ""].filter(Boolean).join("\n");
+  const lines = ph.map((ix, k) => `${k + 1}. ${ix.map(i => doubtful(ws[i]) ? ws[i].w + "[?]" : ws[i].w).join(" ")}`).join("\n");
+  return `Tu relis les sous-titres d'une vidéo YouTube en français, faits par une transcription automatique (Whisper). Elle se trompe souvent : mots mal entendus, mots inventés, noms propres mal écrits, phrases qui n'ont pas de sens.
+${ctx}
+
+Corrige seulement les erreurs de transcription, d'après le sens de la phrase et le contexte de la vidéo :
+- garde le langage oral tel quel (« y'a », « ouais », « j'sais pas »), ne reformule pas, n'améliore pas le style ;
+- garde à peu près le même nombre de mots, sans fusionner ni couper les phrases ;
+- les mots suivis de [?] sont ceux dont la transcription est incertaine : regarde-les en priorité ;
+- si tu ne sais pas ce qui a été dit, laisse la phrase telle quelle.
+
+Réponds uniquement avec un objet JSON, sans les phrases inchangées, sans les [?] : {"corrections": [{"n": 12, "texte": "la phrase corrigée"}]}
+
+SOUS-TITRES :
+${lines}`;
+}
+function openRelu(){
+  const box = $("#relu"); box.classList.remove("hidden");
+  box.innerHTML = `<div class="row" style="justify-content:space-between"><b style="font:700 17px var(--h)">relecture par claude</b><button class="link sm" id="reluc">fermer</button></div>
+    <div class="row" style="gap:10px"><span class="num" style="font-size:20px">1</span><button class="btn" id="reluco">copier la demande</button>
+      <span class="num" style="font-size:20px">2</span><a class="btn" href="https://claude.ai/new" target="_blank" rel="noopener">ouvrir claude ↗</a></div>
+    <div class="row" style="gap:10px;align-items:flex-start"><span class="num" style="font-size:20px">3</span>
+      <textarea id="reluin" rows="3" style="flex:1" placeholder="colle ici toute la réponse de claude" aria-label="réponse de claude"></textarea>
+      <button class="btn go" id="reluok">appliquer</button></div>
+    ${S.reluUndo && S.reluUndo.pid === S.p.id ? `<button class="link sm" id="reluundo" style="align-self:flex-start">annuler la dernière relecture</button>` : ""}`;
+  $("#reluc").onclick = () => box.classList.add("hidden");
+  $("#reluco").onclick = async () => { try { await navigator.clipboard.writeText(reluPrompt()); $("#reluco").textContent = "✓ copié"; } catch { toast("copie impossible"); } };
+  $("#reluok").onclick = applyRelu;
+  const u = $("#reluundo"); if (u) u.onclick = () => { S.p.words = JSON.parse(S.reluUndo.words); S.reluUndo = null; queueSave({words: S.p.words}); PREV.dirty = true; renderPhrases(); openRelu(); toast("relecture annulée"); };
+}
+function applyRelu(){
+  const txt = $("#reluin").value.trim(); if (!txt) { toast("colle d'abord la réponse de claude"); return; }
+  let data;
+  try { const m = txt.replace(/^```(?:json)?|```$/gm, "").match(/\{[\s\S]*\}/); data = JSON.parse(m ? m[0] : txt); }
+  catch { toast("la réponse collée est incomplète : attends que claude ait fini, puis recopie-la en entier"); return; }
+  const cor = (data.corrections || data.moments || []).filter(c => c && c.n && typeof c.texte === "string");
+  if (!S.reluPh) S.reluPh = phrasesOf();
+  const before = JSON.stringify(S.p.words); let n = 0;
+  // de la fin vers le début : chaque correction garde les numéros des phrases d'avant
+  cor.sort((a, b) => b.n - a.n).forEach(c => {
+    const ix = S.reluPh[c.n - 1]; if (!ix) return;
+    const old = ix.map(i => S.p.words[i].w).join(" "), neu = c.texte.replace(/\[\?\]/g, "").trim();
+    if (!neu || neu === old) return;
+    S.phr = S.reluPh; editPhrase(c.n - 1, neu, true); n++;
+  });
+  S.reluPh = null;
+  if (!n) { toast("claude n'a rien trouvé à corriger"); return; }
+  S.reluUndo = {pid: S.p.id, words: before};
+  queueSave({words: S.p.words}); PREV.dirty = true; renderPhrases(); openRelu();
+  toast(`${n} phrase${n > 1 ? "s" : ""} corrigée${n > 1 ? "s" : ""} par claude`);
+}
+function editPhrase(k, text, quiet){
   const ix = S.phr[k], ws = S.p.words, toks = text.trim().split(/\s+/).filter(Boolean);
   if (!ix || !ix.length) return;
   const a = ws[ix[0]].s, b = ws[ix[ix.length - 1]].e, br = ws[ix[0]].br;
@@ -1232,6 +1292,7 @@ function editPhrase(k, text){
     if (br && neu.length) neu[0].br = true;
   }
   ws.splice(ix[0], ix[ix.length - 1] - ix[0] + 1, ...neu.filter(w => w.w));
+  if (quiet) return;
   queueSave({words: ws}); PREV.dirty = true; renderPhrases();
 }
 let lastPh = -1;
@@ -1297,14 +1358,17 @@ function stopMusicPreview(){ if (DRESS.audio) DRESS.audio.pause(); DRESS.playing
 function renderExport(){
   const p = S.p, vs = p.versions || [], last = vs[vs.length - 1], rj = jobsFor([p.id]).find(j => j.kind === "render");
   const ids = shortsOfEp(), k = ids.indexOf(p.id), next = k >= 0 && k < ids.length - 1 ? ids[k + 1] : null;
-  const titre = rj ? "on fabrique le short…" : last ? "c'est prêt." : "on lance le rendu ?";
-  const sous = rj ? "montage, sous-titres, musique… tu peux continuer sur un autre short pendant ce temps." : last ? `v${last.n} · 1080×1920 · -14 lufs. images vérifiées aux raccords.` : "tout est réglé. un clic et le short est prêt.";
+  const stale = !rj && last && p.dirty;
+  const titre = rj ? "on fabrique le short…" : stale ? `des changements depuis la v${last.n}.` : last ? "c'est prêt." : "on lance le rendu ?";
+  const sous = rj ? "montage, sous-titres, musique… tu peux continuer sur un autre short pendant ce temps." : stale ? "génère une nouvelle version, ou passe au short suivant : elle se fera en arrière-plan."
+    : last ? `v${last.n} · 1080×1920 · -14 lufs. images vérifiées aux raccords.` : "tout est réglé. un clic et le short est prêt.";
   $("#main").innerHTML = `<div class="split">${phoneHTML()}
     <div class="side">
       <div><h1>${titre}</h1><p class="lead" style="margin-bottom:0">${sous}</p></div>
       <div class="${rj ? "" : "hidden"}" id="rprog"><div class="bar"><div id="rbar" style="width:${rj ? rj.progress || 3 : 0}%"></div></div><span class="mu sm" id="rmsg">${esc(rj ? rj.message : "")}</span></div>
       <div class="row">
-        ${last && !rj ? `<a class="btn go big" href="/media/${enc(p.id)}/${last.file}?dl=1">télécharger le short</a><button class="btn" id="gen">générer une nouvelle version</button>`
+        ${last && !rj && !stale ? `<a class="btn go big" href="/media/${enc(p.id)}/${last.file}?dl=1">télécharger le short</a><button class="btn" id="gen">générer une nouvelle version</button>`
+          : stale ? `<button class="btn go big" id="gen">générer la v${last.n + 1}</button><a class="btn" href="/media/${enc(p.id)}/${last.file}?dl=1">télécharger la v${last.n}</a>`
           : `<button class="btn go big" id="gen" ${rj ? "disabled" : ""}>${rj ? "en cours…" : "générer le short"}</button>`}
         ${S.ep && ids.length > 1 ? `<button class="btn" id="all">tout générer et exporter (${ids.length} shorts)</button>` : ""}
       </div>
@@ -1318,9 +1382,9 @@ function renderExport(){
         <button class="del" data-delv="${v.n}">supprimer</button></div>`).join("") : `<p class="mu sm" style="margin:0">aucune version pour l'instant.</p>`}</div></div>
       <div class="row"><button class="link sm" id="rep">signaler un problème</button>${p.parent ? `<button class="link sm" id="recut">refaire la découpe</button>` : ""}</div>
     </div></div>`;
-  footNav([() => goStep("dress"), "retour"], next ? [() => go(`#/p/${enc(next)}/trim`), `short suivant (${k + 2}/${ids.length}) →`] : null,
+  footNav([() => goStep("dress"), "retour"], next ? [async () => { await renderInBackground(); go(`#/p/${enc(next)}/trim`); }, `short suivant (${k + 2}/${ids.length}) →`] : null,
     `<button class="link" id="fhome">terminer, retour à l'accueil</button>`);
-  $("#fhome").onclick = () => go("#/");
+  $("#fhome").onclick = async () => { await renderInBackground(); go("#/"); };
   S.seeV = S.seeV && vs.some(v => v.n === S.seeV) ? S.seeV : (last ? last.n : null);
   mountPreview(S.seeV ? {plain: `/media/${enc(p.id)}/versions/V${S.seeV}.mp4`} : {subs: true, hook: true, flash: true, music: true});
   $$("[data-see]").forEach(b => b.onclick = () => { S.seeV = +b.dataset.see; mountPreview({plain: `/media/${enc(p.id)}/versions/V${S.seeV}.mp4`}); V.play().catch(() => {}); });
@@ -1347,6 +1411,16 @@ function renderExport(){
   }, 500); };
   const rc = $("#recut"); if (rc) confirmBtn(rc, async () => { watchJob(await api(`/api/projects/${enc(p.id)}/transcribe`, {})); await openProject(p.id); }, "refaire ?");
   if (S.ep) { const ej = Object.values(S.jobs).find(j => j.kind === "export" && j.project === S.ep.id); if (ej) renderExportProgress(ej); }
+}
+/* en quittant un short modifié : sa nouvelle version se fabrique pendant qu'on travaille sur le suivant */
+async function renderInBackground(){
+  const p = S.p; if (!p || p.kind === "episode") return;
+  const busy = Object.values(S.jobs).some(j => j.project === p.id && j.kind === "render");
+  if (busy || !(p.dirty || !(p.versions || []).length)) return;
+  try {
+    await flushSave(); watchJob(await api(`/api/projects/${enc(p.id)}/render`, {note: "auto"}));
+    toast(`v${((p.versions || []).slice(-1)[0] || {n: 0}).n + 1} de « ${(p.moment && p.moment.title) || p.name} » en préparation en arrière-plan`);
+  } catch (e) { toast(e.message); }
 }
 function renderExportProgress(j){
   if (j.kind === "render" && S.p && j.project === S.p.id && $("#rbar")) { $("#rprog").classList.remove("hidden"); $("#rbar").style.width = (j.progress || 3) + "%"; $("#rmsg").textContent = j.message || ""; }

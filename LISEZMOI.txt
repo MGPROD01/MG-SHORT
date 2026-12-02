@@ -62,6 +62,10 @@ LE PARCOURS, ETAPE PAR ETAPE
      - Les phrases encadrees en orange contiennent des mots dont Whisper n'est
        pas sur (ils sont listes a droite). "N'afficher qu'elles" pour ne relire
        que celles-la ; "c'est bon" si la phrase est juste.
+     - "Relecture par claude" : copie la demande, colle-la dans Claude, recolle
+       sa reponse et "appliquer". Claude corrige les mots mal entendus d'apres
+       le sens (les mots douteux en priorite). "Annuler la derniere relecture"
+       remet le texte d'avant.
      - Par defaut : blanc, contour noir, 3 mots par ligne, sans karaoke.
      - Style (simple, karaoke, mot a mot), couleur, taille, hauteur.
        "Plus d'options" : mots par ligne, majuscules, ponctuation.
@@ -79,7 +83,10 @@ LE PARCOURS, ETAPE PAR ETAPE
      - "Telecharger le short", ou une version plus ancienne dans la liste.
      - "Tout generer et exporter" : genere tous les shorts de l'episode et les
        copie dans le dossier "exports\<episode>" avec des noms propres.
-     - "Short suivant" passe au short suivant de l'episode.
+     - "Short suivant" passe au short suivant de l'episode. Si le short a change
+       depuis sa derniere version, la nouvelle version se fabrique toute seule en
+       arriere-plan pendant que tu travailles sur le suivant (pareil avec
+       "terminer, retour a l'accueil").
      - Nom des fichiers : au format de l'equipe, ex. BATTLE_DES_PROFS_2026_EP02.
        Les shorts sortent en BATTLE_DES_PROFS_2026_EP02_01.mp4, _02.mp4...
        (telechargement et dossier exports). A saisir une fois par episode.
