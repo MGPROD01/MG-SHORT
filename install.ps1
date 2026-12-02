@@ -109,6 +109,9 @@ Get-ChildItem $Desk -Filter "ES_*.wav" -ErrorAction SilentlyContinue | ForEach-O
   if (-not (Test-Path $dst)) { Copy-Item $_.FullName $dst; Write-Host "    + $($_.Name)" }
 }
 Ok "$((Get-ChildItem $mdir -File).Count) musique(s) dans $mdir"
+$sdir = Join-Path $App "sons"; New-Item -ItemType Directory -Force -Path $sdir | Out-Null
+$fl = Join-Path $Desk "Flash_good_one.wav"
+if ((Test-Path $fl) -and -not (Test-Path (Join-Path $sdir "Flash_good_one.wav"))) { Copy-Item $fl $sdir; Ok "son du flash" }
 
 # 6. config.json --------------------------------------------------------
 Step "Configuration"
